@@ -1,0 +1,33 @@
+{
+  "summary": "Iteration 5 (Regime-Lab Kalibrierung + Local-Worker Robustheit) vollstaendig getestet. 10/10 Backend-Tests gruen (test_iter5_regime_calibrate_worker.py) inkl. centered/hmm Kalibrierung, invalid truth_source=400, Cloud-Analyse mit ideal.segments, Worker-Status v1.7.0, Manifest complete=true, 5m/300d lokaler Analyse-Job (Kern-Bug: Worker blieb waehrend gesamter Job-Dauer online, 0x offline), Cancel <=5s (~1-2s beobachtet), Trennungs-Erkennung <=10s + automatischer Reconnect nach Neustart. Frontend E2E: Admin-Login + Regime-Lab Modal geoeffnet, regime-truth-source & regime-calibrate-btn vorhanden und funktional (Kalibrierung startet und zeigt Fortschritt 'Lade Daten: BNBUSDT (95%) · 5%'), regime-engine-fields sichtbar mit trend_t=2 gefuellt, LocalWorkerPanel zeigt korrekt 'python worker.py --server <URL> --token ...' (NICHT --url).",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "RegimeLab (root)", "issues": ["React hydration warning: <span> als Kind von <option> (aus Emergent visual-editor dynamic span wrapping, kein Funktionsbug, nur Console-Noise)"]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iter5_regime_calibrate_worker.py",
+    "/app/test_reports/pytest/iter5.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "services/local_exec.py: WORKER_TIMEOUT=8s + CANCEL_GRACE=3s korrekt kalibriert - Worker bleibt bei 5m/300d Job (~90s Laufzeit) durchgehend online (getestet: 0 offline-Ereignisse waehrend Job)",
+    "worker.py v1.7.0 --server/--url Alias funktioniert (Prozess-Args: '--server http://localhost:8001')",
+    "regime_truth.py: truth_source Validation liefert korrekt 400 fuer unbekannte Werte (neben 'centered'/'hmm')",
+    "Frontend LocalWorkerPanel.js Z.197: --server statt --url bestaetigt in gerenderter Modal-Ausgabe",
+    "GET /api/regime-lab/{id} liefert Response wrapped unter Key 'analysis' (nicht flach) - Test entsprechend angepasst"
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iter5_regime_calibrate_worker.py (neu, 10 Tests)"
+  ],
+  "success_rate": {"backend": "100% (10/10)", "frontend": "100% der kritischen Flows (Login, Regime-Lab open, Kalibrierung startet mit Fortschritt, Engine-Felder gefuellt, LocalWorkerPanel --server)"},
+  "test_credentials": "Admin/admin (aus /app/memory/test_credentials.md), Worker-Token 4bb3e0448acefa98874d6cdcb6472b104e12e1563d3f3d6b",
+  "seed_data_creation": "Test-Worker unter /root/worker_test blieb aktiv (nach disconnect-Test automatisch neu gestartet). Kalibrier-/Analyse-Ergebnisse sind saved analyses in DB (nicht aufgeraeumt, da Feature=persistente Analyse-History).",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Regression-Command: cd /app/backend && REACT_APP_BACKEND_URL=https://daytrader-enhance-1.preview.emergentagent.com PYTHONPATH=/app/backend python -m pytest tests/test_iter5_regime_calibrate_worker.py -v -n 0 --junitxml=/app/test_reports/pytest/iter5.xml. Tests laufen ~104s (HMM+centered Kalibrierung + 5m/300d local job dominieren). Wenn Test-Worker offline: 'source /root/wtok.env; cd /root/worker_test; nohup python worker.py --server http://localhost:8001 --token $WTOK --name TestPC > out.log 2>&1 &'. Nur EIN regime-lab Job zeitgleich (409 sonst).",
+  "rca of the issue": "N/A - alle drei Kern-Bugs sind gefixt: (1) Worker-Entkopplung bei vielen Kerzen: durch _run_coro_in_thread + WORKER_TIMEOUT=8s Heartbeat-Toleranz behoben, 5m/300d Job blieb 100% online. (2) Cancel-Traegheit: CANCEL_GRACE=3s + POST /cancel liefert Status 'cancelled' in ~1-2s (Test: <6s Toleranz). (3) Trennungs-Erkennung: pkill worker.py -> online=false innerhalb <10s (getestet). CLI --server Alias in worker.py v1.7.0 vorhanden und in Frontend-Startbefehl LocalWorkerPanel.js:197 korrekt gerendert."
+}
