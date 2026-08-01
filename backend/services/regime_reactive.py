@@ -1,0 +1,400 @@
+"""Reaktive Regime-Erkennung über Umkehrpunkte (Engine v2, Detector "reactive").
+
+Prinzip (bewusst simpel, KEINE Prediction – nur reaktive Bestätigung):
+1. UMKEHRPUNKTE: ATR-gefilterter ZigZag. In einem Aufwärts-Lauf wird das
+   höchste Hoch verfolgt; fällt der Kurs um mehr als die Umkehr-Schwelle
+   (rev_atr_mult x ATR%) und bleibt das persist_candles Kerzen so
+   (2-3 Kerzen Persistenz), ist der Hochpunkt als Umkehrpunkt BESTÄTIGT:
+   Vom Hochpunkt aus beginnt die fallende Phase (rückwirkende Korrektur),
+   erkannt wurde sie erst am Bestätigungs-Bar (Live-Label ohne Lookahead).
+   Vom Tiefpunkt aus beginnt entsprechend die steigende Phase.
+2. SEITWÄRTS: beginnt, wenn der Kurs "nicht mehr wirklich steigt oder fällt":
+   wenig Fortschritt seit dem letzten Umkehrpunkt, lange kein neues Extrem
+   (Stall) und schwacher ADX -> gradueller Trend-Score statt binärem Switch.
+3. OUTPUT: Wahrscheinlichkeiten je Klasse (abwärts/seitwärts/aufwärts),
+   Confidence, Live-Labels (nur Vergangenheitswissen) und pivot-korrigierte
+   Final-Labels. `report` zeigt jede Selbstkorrektur ("da hab ich es gemerkt").
+"""
+import logging
+from typing import Dict
+
+import numpy as np
+
+logger = logging.getLogger(__name__)
+
+
+def _ffill(x, first: int) -> np.ndarray:
+    out = np.asarray(x, dtype=float).copy()
+    n = len(out)
+    if first >= n:
+        return np.full(n, 1.0)
+    out[:first] = out[first]
+    mask = ~np.isfinite(out)
+    if mask.any():
+        idx = np.where(~mask, np.arange(n), 0)
+        np.maximum.accumulate(idx, out=idx)
+        out = out[idx]
+    return out
+
+
+def detect(f: Dict, cfg: Dict) -> Dict:
+    """Kern: Umkehrpunkte + Live-/Final-Labels + Wahrscheinlichkeiten."""
+    high = np.asarray(f["high"], dtype=float)
+    low = np.asarray(f["low"], dtype=float)
+    close = np.asarray(f["close"], dtype=float)
+    atr = np.asarray(f["atr_pct"], dtype=float)
+    n = len(close)
+    adx = (np.asarray(f["adx"], dtype=float) if f.get("adx") is not None
+           else np.full(n, np.nan))
+
+    mult = float(cfg.get("rev_atr_mult") or 3.0)
+    leg_mult = float(cfg.get("side_leg_atr_mult") or 1.5)
+    persist = min(max(int(cfg.get("persist_bars")
+                          or cfg.get("persist_candles") or 3), 1), 20)
+    bpd = float(cfg.get("bars_per_day") or 1.0)
+    stall = max(int(cfg.get("stall_bars")
+                    or max(int(round(bpd * 1.5)), persist * 6)), 2)
+    lo_pct = float(cfg.get("rev_min_pct") or 0.0) or 0.05
+    hi_pct = float(cfg.get("rev_max_pct") or 30.0)
+
+    finite = np.isfinite(atr)
+    warm = int(np.argmax(finite)) if finite.any() else n
+    thr = np.clip(mult * _ffill(atr, warm), lo_pct, hi_pct)
+    adx_n = np.clip((np.nan_to_num(adx, nan=20.0) - 20.0) / 8.0, 0.0, 1.0)
+
+    live_dir = np.zeros(n, dtype=np.int8)     # -1 ab · 0 unbekannt · +1 auf
+    leg_prog = np.zeros(n)                    # Fortschritt der Bewegung (%)
+    since_ext = np.zeros(n, dtype=np.int64)   # Kerzen ohne neues Extrem
+    retrace = np.zeros(n)                     # Gegenbewegung vom Extrem (%)
+    rev_count = np.zeros(n, dtype=np.int64)   # laufende Bestätigungs-Kerzen
+    ground = np.full(n, np.nan)               # neuer Boden: HH/HL bzw. LL/LH
+    pivots = []                               # Pivot gleicher Art (in x Schwellen)
+
+    if n:
+        d = 0
+        ext_hi, ext_hi_i = float(high[0]), 0
+        ext_lo, ext_lo_i = float(low[0]), 0
+        pivot_price = float(close[0])
+        last_hi_piv = last_lo_piv = None      # letzter Pivot je Art
+        prev_hi_piv = prev_lo_piv = None      # vorletzter (für HL/LH-Vergleich)
+        cnt_up = cnt_dn = 0
+        for i in range(n):
+            if high[i] >= ext_hi:
+                ext_hi, ext_hi_i = float(high[i]), i
+            if low[i] <= ext_lo:
+                ext_lo, ext_lo_i = float(low[i]), i
+            th = thr[i]
+            drop = (ext_hi - close[i]) / max(ext_hi, 1e-12) * 100.0
+            rise = (close[i] - ext_lo) / max(ext_lo, 1e-12) * 100.0
+            if d >= 0:
+                cnt_dn = cnt_dn + 1 if drop >= th else 0
+            if d <= 0:
+                cnt_up = cnt_up + 1 if rise >= th else 0
+            if d >= 0 and cnt_dn >= persist:
+                pivots.append({"type": "high", "i": int(ext_hi_i),
+                               "price": float(ext_hi), "confirmed_i": i})
+                prev_hi_piv, last_hi_piv = last_hi_piv, float(ext_hi)
+                d = -1
+                pivot_price = ext_hi
+                j0 = ext_hi_i
+                k = int(np.argmin(low[j0:i + 1]))
+                ext_lo, ext_lo_i = float(low[j0 + k]), j0 + k
+                ext_hi, ext_hi_i = float(high[i]), i
+                cnt_dn = cnt_up = 0
+            elif d <= 0 and cnt_up >= persist:
+                pivots.append({"type": "low", "i": int(ext_lo_i),
+                               "price": float(ext_lo), "confirmed_i": i})
+                prev_lo_piv, last_lo_piv = last_lo_piv, float(ext_lo)
+                d = 1
+                pivot_price = ext_lo
+                j0 = ext_lo_i
+                k = int(np.argmax(high[j0:i + 1]))
+                ext_hi, ext_hi_i = float(high[j0 + k]), j0 + k
+                ext_lo, ext_lo_i = float(low[i]), i
+                cnt_up = cnt_dn = 0
+            live_dir[i] = d
+            if d > 0:
+                leg_prog[i] = (ext_hi - pivot_price) / max(pivot_price, 1e-12) * 100.0
+                since_ext[i] = i - ext_hi_i
+                retrace[i] = max(drop, 0.0)
+                rev_count[i] = cnt_dn
+                # Dow-Struktur: Higher High UND Higher Low nötig
+                g = []
+                if last_hi_piv:
+                    g.append((ext_hi - last_hi_piv) / last_hi_piv * 100.0)
+                if prev_lo_piv:
+                    g.append((pivot_price - prev_lo_piv) / prev_lo_piv * 100.0)
+                if g:
+                    ground[i] = min(g) / max(th, 1e-9)
+            elif d < 0:
+                leg_prog[i] = (pivot_price - ext_lo) / max(pivot_price, 1e-12) * 100.0
+                since_ext[i] = i - ext_lo_i
+                retrace[i] = max(rise, 0.0)
+                rev_count[i] = cnt_up
+                # Lower Low UND Lower High nötig
+                g = []
+                if last_lo_piv:
+                    g.append((last_lo_piv - ext_lo) / last_lo_piv * 100.0)
+                if prev_hi_piv:
+                    g.append((prev_hi_piv - pivot_price) / prev_hi_piv * 100.0)
+                if g:
+                    ground[i] = min(g) / max(th, 1e-9)
+            else:
+                since_ext[i] = i
+
+    # --- gradueller Trend-Score: Fortschritt + Struktur (HH/HL bzw. LL/LH)
+    #     + Frische + ADX ---
+    need = np.maximum(leg_mult * thr, 1e-9)
+    prog_n = np.clip(leg_prog / need, 0.0, 1.0)
+    has_ground = np.isfinite(ground)
+    g = np.nan_to_num(ground, nan=0.0)
+    struct_n = np.where(has_ground, np.clip(0.5 + g, 0.0, 1.0), 0.5)
+    fresh = np.exp(-since_ext / float(stall))
+    trendiness = 0.30 * prog_n + 0.35 * struct_n + 0.20 * fresh + 0.15 * adx_n
+    # Hartes Prinzip: ohne neuen Boden (kein HH/HL bzw. LL/LH) ist es kein
+    # Trend – der Score wird gedeckelt, egal wie groß die Pendel-Bewegung ist.
+    cap = 0.30 + 0.60 * np.clip(g, 0.0, 1.0)
+    trendiness = np.where(has_ground, np.minimum(trendiness, cap), trendiness)
+
+    # --- Live-3-Zustand (0 ab · 1 seitwärts · 2 auf) mit Persistenz ---
+    live3 = np.ones(n, dtype=np.int8)
+    in_trend, c_sw = False, 0
+    for i in range(n):
+        d = live_dir[i]
+        if d == 0:
+            live3[i] = 1
+            in_trend, c_sw = False, 0
+            continue
+        if i and live_dir[i - 1] != d:
+            in_trend, c_sw = True, 0    # frischer Umkehrpunkt -> neuer Trend
+        if in_trend:
+            c_sw = c_sw + 1 if trendiness[i] < 0.45 else 0
+            if c_sw >= persist:
+                in_trend, c_sw = False, 0
+        else:
+            c_sw = c_sw + 1 if trendiness[i] > 0.58 else 0
+            if c_sw >= persist:
+                in_trend, c_sw = True, 0
+        live3[i] = (2 if d > 0 else 0) if in_trend else 1
+
+    # --- Wahrscheinlichkeiten je Klasse (gradueller Output) ---
+    p_leg = 0.20 + 0.75 * trendiness
+    p_opp = 0.05 + 0.45 * np.clip(retrace / np.maximum(thr, 1e-9), 0.0, 1.0)
+    p_side = 0.15 + 0.85 * (1.0 - trendiness)
+    pos, neg = live_dir > 0, live_dir < 0
+    up = np.where(pos, p_leg, np.where(neg, p_opp, 0.2))
+    dn = np.where(neg, p_leg, np.where(pos, p_opp, 0.2))
+    sd = np.where(live_dir == 0, 0.6, p_side)
+    tot = np.maximum(up + dn + sd, 1e-9)
+    probs = np.stack([dn / tot, sd / tot, up / tot], axis=1)
+    conf = probs.max(axis=1)
+
+    # --- Final-Labels: pivot-korrigiert (Phase beginnt am Hoch-/Tiefpunkt) ---
+    # Ein Leg (Pivot -> Pivot) ist nur dann ein Trend, wenn die Bewegung groß
+    # genug ist UND neuen Boden gewinnt (Dow-Struktur: Higher High + Higher Low
+    # bzw. Lower Low + Lower High gegenüber den vorherigen Pivots). Pendeln
+    # zwischen denselben Marken (Range) wird dadurch Seitwärts – exakt das
+    # "Umschlagpunkt"-Prinzip.
+    final3 = live3.copy()
+    bounds = [(0, float(close[0]) if n else 0.0, None)] + \
+             [(p["i"], p["price"], p["type"]) for p in pivots]
+    leg_lab, leg_span = [], []
+    last_piv = {"high": None, "low": None}
+    prev_piv = {"high": None, "low": None}
+    for k in range(len(bounds) - 1):
+        i0, p0, _t0 = bounds[k]
+        i1, p1, t1 = bounds[k + 1]
+        if i1 <= i0:
+            continue
+        amp = abs(p1 - p0) / max(abs(p0), 1e-12) * 100.0
+        th_leg = float(np.mean(need[i0:i1 + 1]))
+        margin = 0.3 * float(np.mean(thr[i0:i1 + 1]))
+        checks = []
+        if t1 == "high":   # Aufwärts-Leg: HH + HL nötig
+            if last_piv["high"] is not None:
+                checks.append(p1 > last_piv["high"] * (1 + margin / 100.0))
+            if prev_piv["low"] is not None:
+                checks.append(p0 > prev_piv["low"] * (1 + margin / 100.0))
+        elif t1 == "low":  # Abwärts-Leg: LL + LH nötig
+            if last_piv["low"] is not None:
+                checks.append(p1 < last_piv["low"] * (1 - margin / 100.0))
+            if prev_piv["high"] is not None:
+                checks.append(p0 < prev_piv["high"] * (1 - margin / 100.0))
+        new_ground = all(checks) if checks else True
+        if t1:
+            prev_piv[t1], last_piv[t1] = last_piv[t1], p1
+        is_trend = amp >= th_leg and (new_ground or amp >= 4.0 * th_leg)
+        leg_lab.append((2 if p1 > p0 else 0) if is_trend else 1)
+        leg_span.append((i0, i1))
+    # Pullbacks glätten (iterativ): benachbarte gleiche Legs zusammenfassen,
+    # dann Seitwärts-Legs zwischen zwei gleichgerichteten Trend-Legs dem
+    # übergeordneten Trend zuschlagen.
+    for _ in range(6):
+        merged_lab, merged_span = [], []
+        for lab, span in zip(leg_lab, leg_span):
+            if merged_lab and merged_lab[-1] == lab:
+                merged_span[-1] = (merged_span[-1][0], span[1])
+            else:
+                merged_lab.append(lab)
+                merged_span.append(span)
+        leg_lab, leg_span = merged_lab, merged_span
+        changed = False
+        for k in range(1, len(leg_lab) - 1):
+            a, b, c = leg_lab[k - 1], leg_lab[k], leg_lab[k + 1]
+            if b == 1 and a == c and a in (0, 2):
+                la = leg_span[k - 1][1] - leg_span[k - 1][0]
+                lb = leg_span[k][1] - leg_span[k][0]
+                lc = leg_span[k + 1][1] - leg_span[k + 1][0]
+                if lb < la + lc:
+                    leg_lab[k] = a
+                    changed = True
+        if not changed:
+            break
+    for lab, (i0, i1) in zip(leg_lab, leg_span):
+        final3[i0:i1] = lab
+
+    return {"live_dir": live_dir, "live3": live3, "final3": final3,
+            "trendiness": trendiness, "probs": probs, "conf": conf,
+            "thr": thr, "need": need, "retrace": retrace,
+            "since_ext": since_ext, "leg_prog": leg_prog,
+            "rev_count": rev_count, "pivots": pivots,
+            "warm": min(warm, n), "persist": persist}
+
+
+# ---------------------------------------------------------------- Mapping
+def _sub_axis(det: Dict, f: Dict, cfg: Dict, dir3, mode: int):
+    n = len(dir3)
+    if mode == 5:
+        strong = (det["trendiness"] >= 0.70) | (det["leg_prog"] >= 2.0 * det["need"])
+        sub = strong.astype(int)
+        sub[np.asarray(dir3) == 1] = 0
+        return sub
+    if mode == 9:
+        vz = np.nan_to_num(np.asarray(f.get("vol_z"), dtype=float), nan=0.0)
+        sub = np.ones(n, dtype=int)
+        sub[vz <= float(cfg.get("vol_low_z", -0.55))] = 0
+        sub[vz >= float(cfg.get("vol_high_z", 0.65))] = 2
+        return sub
+    return np.zeros(n, dtype=int)
+
+
+def _ids(dir3, sub, mode: int) -> np.ndarray:
+    t = np.asarray(dir3, dtype=int)
+    s = np.asarray(sub, dtype=int)
+    if mode == 3:
+        return t.copy()
+    if mode == 5:
+        return np.where(t == 1, 2, 2 + (t - 1) * (1 + s))
+    return t * 3 + s
+
+
+def classify(f: Dict, cfg: Dict):
+    """(ids, confidence, detail) – Live-Labels ohne Lookahead."""
+    from services import regime_engine as eng
+    det = detect(f, cfg)
+    mode = eng.norm_mode(cfg.get("regime_mode", eng.DEFAULT_REGIME_MODE))
+    det["mode"] = mode
+    sub = _sub_axis(det, f, cfg, det["live3"], mode)
+    ids = _ids(det["live3"], sub, mode)
+    ids[:det["warm"]] = -1
+    conf = det["conf"].copy()
+    conf[:det["warm"]] = 0.0
+    return ids, conf, det
+
+
+def final_ids_from(det: Dict, f: Dict, cfg: Dict) -> np.ndarray:
+    sub = _sub_axis(det, f, cfg, det["final3"], det["mode"])
+    ids = _ids(det["final3"], sub, det["mode"])
+    ids[:det["warm"]] = -1
+    return ids
+
+
+def _ts(candles, i):
+    try:
+        return int(candles[i]["timestamp"])
+    except (TypeError, KeyError, IndexError):
+        try:
+            return int(candles.ts[i])
+        except Exception:  # noqa: BLE001
+            return None
+
+
+def report(det: Dict, cfg: Dict, candles) -> Dict:
+    """Selbstkorrektur-Protokoll: wann wurde jeder Umkehrpunkt live erkannt."""
+    bpd = max(float(cfg.get("bars_per_day") or 1.0), 1e-9)
+    delays = [(p["confirmed_i"] - p["i"]) / bpd for p in det["pivots"]]
+    items = [{"type": p["type"], "price": p["price"],
+              "pivot_ts": _ts(candles, p["i"]),
+              "detected_ts": _ts(candles, p["confirmed_i"]),
+              "delay_days": round((p["confirmed_i"] - p["i"]) / bpd, 2)}
+             for p in det["pivots"][-30:]]
+    return {"pivots": len(det["pivots"]),
+            "avg_delay_days": round(sum(delays) / len(delays), 2) if delays else None,
+            "max_delay_days": round(max(delays), 2) if delays else None,
+            "corrections": items,
+            "note": "Phasen beginnen am bestätigten Hoch-/Tiefpunkt (rückwirkend "
+                    "korrigiert); detected_ts = wann die Umkehr live erkannt wurde."}
+
+
+def full_payload(f: Dict, cfg: Dict, candles) -> Dict:
+    ids_live, _conf, det = classify(f, cfg)
+    ids_final = final_ids_from(det, f, cfg)
+    return {"live_labels": [None if r < 0 else int(r) for r in ids_live],
+            "final_labels": [None if r < 0 else int(r) for r in ids_final],
+            "report": report(det, cfg, candles)}
+
+
+# ---------------------------------------------------------------- Frühwarnung
+def early_warning(det: Dict, cfg: Dict, i: int, mode: int) -> Dict:
+    """Reaktive Frühwarnung: Abstand zur Umkehr-Schwelle statt Prediction."""
+    from services import regime_engine as eng
+    n = len(det["live3"])
+    if i < det["warm"] or i >= n:
+        return {"active": False}
+    d = int(det["live_dir"][i])
+    th = float(det["thr"][i])
+    if d == 0 or not np.isfinite(th) or th <= 0:
+        return {"active": False}
+    retr = float(det["retrace"][i])
+    frac = min(retr / th, 1.5)
+    persist = det["persist"]
+    cnt = int(det["rev_count"][i])
+    tn = float(det["trendiness"][i])
+    bpd = max(float(cfg.get("bars_per_day") or 1.0), 1e-9)
+
+    if frac >= 1.0 or cnt > 0:
+        next_t = 0 if d > 0 else 2
+        prob = min(55.0 + 40.0 * (cnt / max(persist, 1)), 99.0)
+        why = (f"Gegenbewegung {retr:.2f}% ≥ Umkehr-Schwelle {th:.2f}% – "
+               f"Bestätigung {cnt}/{persist} Kerzen")
+    elif int(det["live3"][i]) != 1 and tn < 0.5:
+        next_t = 1
+        prob = min((0.5 - tn) / 0.5 * 80.0 + 15.0, 95.0)
+        why = f"Kaum noch Fortschritt (Trend-Score {tn:.2f}) – Seitwärts wird wahrscheinlicher"
+    else:
+        next_t = 0 if d > 0 else 2
+        prob = max(frac, 0.0) * 45.0
+        why = (f"Gegenbewegung {retr:.2f}% von {th:.2f}% Umkehr-Schwelle "
+               f"({frac * 100:.0f}%)")
+
+    eta_days = None
+    w = max(persist * 3, 5)
+    lo = max(i - w + 1, det["warm"])
+    seg = det["retrace"][lo:i + 1]
+    if len(seg) >= 3:
+        slope = (float(seg[-1]) - float(seg[0])) / max(len(seg) - 1, 1) * bpd
+        if slope > 1e-6 and retr < th:
+            eta_days = round((th - retr) / slope, 1)
+
+    rid_next = eng.regime_id(next_t, 0, mode)
+    prob = round(float(min(prob, 99.0)), 1)
+    return {"active": bool(prob >= 25.0), "next_regime": int(rid_next),
+            "next_label": eng.regime_label(rid_next, mode),
+            "next_nnfx": eng.nnfx_regime(rid_next, mode),
+            "probability_pct": prob, "eta_days": eta_days,
+            "pending": bool(cnt > 0), "pending_bars": cnt,
+            "pending_days": round(cnt / bpd, 2),
+            "confirm_days": round(persist / bpd, 2),
+            "retrace_pct": round(retr, 3), "threshold_pct": round(th, 3),
+            "trend_score": round(tn, 3),
+            "reason": f"{why} · Wahrscheinlichkeit {prob:.0f}%"}

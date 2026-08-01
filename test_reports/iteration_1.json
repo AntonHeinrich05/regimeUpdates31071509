@@ -1,0 +1,33 @@
+{
+  "summary": "All backend + frontend acceptance criteria PASS. Verified reactive regime detection (detector='reactive', segments/live_segments/corrections/validation.passed/current.details.probabilities) via existing analysis ra_de311ccb, new cloud analysis, and new local-worker analysis (TestPC v1.8.0). Local Worker package endpoints return complete manifest and a 416KB ZIP with worker.py, requirements.txt, README.md and core/services/strategies/models directories. Engine defaults expose all new keys (detector, rev_atr_mult, persist_candles, side_leg_atr_mult, side_stall_days). Frontend: Admin login via lock icon works, Regime-Lab opens, existing 'Reaktiv-Test lokal' detail view shows the reactive header 'Umkehrpunkt-Erkennung (reaktiv)', corrections badge '38 Umkehrpunkte · erkannt nach Ø 1.2d' and current BTCUSDT regime; a freshly started 90d cloud analysis completes in ~54s and renders reactive UI without JS errors.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Regime-Lab modal (RegimeLab.js days select)", "issues": ["Benign React hydration warning: <span> inside <option> (day/timeframe select). Comes from the Emergent preview instrumentation wrapper adding <span x-excluded style=display:contents> inside <option>. Not blocking, but Chromium logs it as an error every mount."]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_regime_reactive_and_worker.py",
+    "/app/test_reports/pytest/regime_reactive.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "AdminLogin.js uses fetch() without a network-error toast for non-2xx that isn't 401; acceptable, minor.",
+    "RegimeLab.js day options wrap a <span> inside <option>; this is the preview instrumentation, not app code. If desired, guard against x-excluded wrappers on <option> children in the dev overlay to silence the console warning."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_regime_reactive_and_worker.py"
+  ],
+  "success_rate": {"backend": "100% (10/10 pytest)", "frontend": "100% (all listed acceptance points)"},
+  "test_credentials": "Admin / admin (from /app/memory/test_credentials.md)",
+  "seed_data_creation": "None new. Reused existing analysis ra_de311ccb ('Reaktiv-Test lokal'). Cloud test created two extra analyses (Regime-Analyse 1h/15m 90d) during this run.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Test worker TestPC v1.8.0 runs from /tmp/worker_test (token in /tmp/wtok). Existing analysis id ra_de311ccb has full reactive payload. Backend pytest lives at /app/backend/tests/test_regime_reactive_and_worker.py and finishes in ~30s. Regime-Lab allows only ONE running analyze job at a time (409 else) — pytest already waits for /api/regime-lab/active to clear before starting a new one.",
+  "rca of the issue": "No issues found in this iteration."
+}
