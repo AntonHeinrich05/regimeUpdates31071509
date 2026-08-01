@@ -101,3 +101,48 @@ Lösung:
 - P2: `AITradingPanel.js` in Sub-Komponenten aufteilen (Chat, Fokus-Auswahl).
 - P2: Weitere Indikatoren für KI-Regeln (Supertrend, OBV, MFI, Williams %R) –
   aktuell werden sie als „nicht unterstützt" gemeldet statt still ignoriert.
+
+## Iteration 2026-06-30 (diese Session) – Regime-Lab-Überarbeitung + Local Worker
+Basis: Branch **NEW-BRO-1.8** frisch geklont und in /app übernommen.
+
+### 1. Regime-Erkennung komplett überarbeitet (reaktives Umkehrpunkt-Prinzip)
+- Neu `backend/services/regime_reactive.py`: ATR-gefilterter ZigZag; vom bestätigten
+  Tiefpunkt aus beginnt die steigende Phase, vom Hochpunkt aus die fallende.
+  Bestätigung = 2-3 Kerzen Persistenz (`persist_candles`), Umkehr-Schwelle =
+  `rev_atr_mult` x ATR%. KEINE Prediction – nur reaktive Bestätigung.
+- Seitwärts: Dow-Struktur (HH/HL bzw. LL/LH nötig) + Stall (kein neues Extrem) +
+  ADX; gradueller Trend-Score + Wahrscheinlichkeiten je Klasse statt binärem Switch.
+- Selbstkorrektur: Live-Labels (ohne Lookahead) + pivot-korrigierte Final-Labels;
+  `corrections`-Report zeigt je Umkehrpunkt, wann er live erkannt wurde (Ø-Verzögerung).
+- Integration: `regime_engine.py` DEFAULT_CONFIG `detector="reactive"` (alte Logik
+  über `detector="regression"` weiter wählbar), classify_arrays delegiert,
+  `final_labels`/`reactive_payload` neu; `regime_lab._symbol_payload` speichert
+  segments (korrigiert) + live_segments + corrections. Auto-Profile (fein/standard/
+  grob) steuern jetzt auch rev_atr_mult/side_stall_days.
+- Frontend RegimeLab.js: Kopfzeile zeigt "Umkehrpunkt-Erkennung (reaktiv)",
+  neuer Block data-testid="regime-corrections" (Umkehrpunkte + Ø Erkennungsdauer).
+- Synthetik-Validierung: UP 91% / DOWN 98% / RANGE-Seitwärts 61% / CRASH 100% /
+  langsam-fallend 74% down; Plausibilitätsprüfung 0% Verstöße.
+
+### 2. Local Worker repariert (Paket fehlte + Verbindungsabbrüche)
+- `local_worker/` (worker.py v1.8.0, requirements.txt, README.md) NEU erstellt –
+  der Ordner fehlte im Repo, daher der Zip-Download-Fehler "Worker-Paket unvollständig".
+- worker.py: robustes Poll mit exponentiellem Backoff (max 30s), stürzt bei
+  Netzwerkfehlern (WinError 121 etc.) NIE ab, Jobs rechnen bei Disconnect weiter,
+  Ergebnis-Upload mit bis zu 7,5 min Retries. Unterstützt backtest/optimizer/
+  regime_lab(analysis/calibrate/regime_opt/walkforward)/Daten-Jobs.
+- Server `local_exec.py`: OFFLINE_JOB_TIMEOUT 8s -> 180s (kurze Trennungen killen
+  laufende Jobs nicht mehr), REQUIRED_WORKER_VERSION 1.8.0.
+- E2E getestet: Zip-Download ok, Worker online, lokaler Regime-Job done,
+  Server-Neustart überbrückt (Auto-Reconnect nach 21s).
+
+### Tests
+- Testing-Agent Iteration 1: Backend 10/10, Frontend 100% (Report
+  /app/test_reports/iteration_1.json, pytest /app/backend/tests/test_regime_reactive_and_worker.py).
+- Login: Admin/admin (siehe memory/test_credentials.md).
+
+### Offene Ideen / Backlog
+- P1: Live-Sicht als Overlay im Regime-Chart einblendbar (analog Rückblick-Vergleich)
+- P1: Multi-Timeframe-Konsens für die reaktive Erkennung
+- P2: Volumen-Bestätigung an Umkehrpunkten; Bollinger-Squeeze als Zusatz-Seitwärtssignal
+- P2: Walk-Forward-Ansicht mit Markierung der Selbstkorrektur-Punkte im Holdout

@@ -312,7 +312,6 @@ function App() {
         onOptimizerClick={() => setShowOptimizer(true)}
         onRegimeLabClick={() => setShowRegimeLab(true)}
         onLiquidityClick={() => setShowLiquidity(true)}
-        onLiquidityClick={() => setShowLiquidity(true)}
       />
 
       <div className="app-layout">
