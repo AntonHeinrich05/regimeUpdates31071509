@@ -146,3 +146,18 @@ Basis: Branch **NEW-BRO-1.8** frisch geklont und in /app übernommen.
 - P1: Multi-Timeframe-Konsens für die reaktive Erkennung
 - P2: Volumen-Bestätigung an Umkehrpunkten; Bollinger-Squeeze als Zusatz-Seitwärtssignal
 - P2: Walk-Forward-Ansicht mit Markierung der Selbstkorrektur-Punkte im Holdout
+
+## Iteration 2 (2026-06-30) – Mini-Phasen-Filter, MTF-Konsens, Volumen, Live-Overlay, Chart-Perf
+- Mini-Phasen-Filter (`min_phase_days`, 0=auto ~1% Zeitraum): kurze Phasen werden dem
+  längeren Nachbarn zugeschlagen. 15m/360d: 9 statt hunderte Segmente, Genauigkeit gestiegen
+  (UP 96/SIDE 70/DOWN 100 im Synthetik-Test). UI-Feld "Min. Haltezeit" umgewidmet zu
+  "Min. Phasendauer (d)" (Feineinstellung hat Vorrang vor Hauptfeld).
+- Multi-Timeframe-Konsens (`mtf_confirm`/`mtf_mult`): grobere Umkehr-Schwelle als
+  Richtungs-Anker, Zustimmung +0.08 / Widerspruch -0.12 auf Trend-Score.
+- Volumen-Bestätigung (`use_volume_confirm`/`volume_boost`): auffälliges Volumen zählt
+  doppelt bei der Pivot-Bestätigung (schnellere Erkennung echter Wenden).
+- Live-Sicht-Overlay: Checkbox "Live-Sicht einblenden" (data-testid regime-show-live),
+  Band oben im Chart zeigt die unkorrigierte Echtzeit-Erkennung (live_segments).
+- Chart-Performance: mergeForDisplay (zu schmale Segmente fürs Display zusammengefasst,
+  max ~300 Rects) + React.memo auf RegimeChart.
+- Testing-Agent Iteration 2: Backend 15/15, Frontend 100% (iteration_2.json).

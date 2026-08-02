@@ -588,7 +588,7 @@ export default function RegimeLab({ onClose }) {
           symbols: selCoins, timeframe, days, scope, name: name || undefined,
           max_regimes: maxRegimes, lookback_days: lookback, min_share_pct: minShare,
           confidence_min: confMin, min_hold_days: minHold, train_pct: trainPct,
-          engine, engine_config: engine === 'v2' ? { ...engineConfig, min_phase_days: minHold } : undefined,
+          engine, engine_config: engine === 'v2' ? { min_phase_days: minHold, ...engineConfig } : undefined,
           execution,
         }),
       });
