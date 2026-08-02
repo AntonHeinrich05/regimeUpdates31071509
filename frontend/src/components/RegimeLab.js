@@ -327,6 +327,7 @@ function AnalysisDetail({ analysis, strategies, jobBlocked, execution, onChanged
     : (analysis.per_coin?.[symbol]?.validation);
   const engine = model?.engine || 'kmeans';
   const [showIdeal, setShowIdeal] = useState(false);
+  const [showLive, setShowLive] = useState(false);
 
   const currentBadges = Object.entries(perSymbol)
     .map(([sym, v]) => [sym, v?.current])
@@ -342,6 +343,7 @@ function AnalysisDetail({ analysis, strategies, jobBlocked, execution, onChanged
             + ((model?.config?.detector || 'reactive') !== 'regression'
               ? ` · Umkehrpunkt-Erkennung (reaktiv) · Umkehr-Schwelle ${model?.config?.rev_atr_mult ?? 3}×ATR`
                 + ` · Persistenz ${model?.config?.persist_candles ?? 3} Kerzen`
+                + ` · Mini-Phasen-Filter ${model?.config?.min_phase_days ? `${fmt(model.config.min_phase_days, 1)}d` : 'auto'}`
                 + (model?.adapt?.profile ? ` · Glättung "${model.adapt.profile}"` : '')
               : ` · Horizonte ${(model?.config?.horizons_days || []).map(d => `${d}d`).join('/')}`
                 + (model?.adapt?.profile ? ` · Glättung "${model.adapt.profile}"` : '')
@@ -440,6 +442,7 @@ function AnalysisDetail({ analysis, strategies, jobBlocked, execution, onChanged
             prices={analysis.chart?.[sym]}
             segments={analysis.combined?.per_symbol?.[sym]?.segments}
             idealSegments={showIdeal ? analysis.combined?.per_symbol?.[sym]?.ideal?.segments : null}
+            liveSegments={showLive ? analysis.combined?.per_symbol?.[sym]?.live_segments : null}
             regimes={regimes} model={model} trainEndTs={trainEnd(sym)} />
         ))
         : (
@@ -447,8 +450,16 @@ function AnalysisDetail({ analysis, strategies, jobBlocked, execution, onChanged
             prices={analysis.chart?.[symbol]}
             segments={analysis.per_coin?.[symbol]?.segments}
             idealSegments={showIdeal ? analysis.per_coin?.[symbol]?.ideal?.segments : null}
+            liveSegments={showLive ? analysis.per_coin?.[symbol]?.live_segments : null}
             regimes={regimes} model={model} trainEndTs={trainEnd(symbol)} height={240} />
         )}
+      {Object.values(perSymbol).some(v => v?.live_segments?.length) && (
+        <label className="opt-check" style={{ paddingBottom: 0 }}
+          title="Band oben im Chart: so hat die Erkennung die Phasen in ECHTZEIT gesehen (ohne rückwirkende Korrektur bis zum Umkehrpunkt). Abweichungen zum Hintergrund = Erkennungsverzögerung an den Umkehrpunkten.">
+          <input type="checkbox" checked={showLive} onChange={e => setShowLive(e.target.checked)}
+            data-testid="regime-show-live" /> Live-Sicht einblenden (Erkennungsverzögerung)
+        </label>
+      )}
       {Object.values(perSymbol).some(v => v?.ideal?.segments?.length) && (
         <label className="opt-check" style={{ paddingBottom: 0 }}
           title="Vergleichsband: so lagen die Phasen im Rückblick (mit Zukunftssicht) – nur zur Kontrolle, wird nie für Backtests/Live genutzt">
@@ -483,7 +494,7 @@ export default function RegimeLab({ onClose }) {
   const [lookback, setLookback] = useState(saved.lookback ?? 3);
   const [minShare, setMinShare] = useState(saved.minShare ?? 5);
   const [confMin, setConfMin] = useState(saved.confMin ?? 70);
-  const [minHold, setMinHold] = useState(saved.minHold ?? 2);
+  const [minHold, setMinHold] = useState(saved.minHold ?? 0);
   const [trainPct, setTrainPct] = useState(saved.trainPct ?? 75);
   const [engine, setEngine] = useState(saved.engine || 'v2');
   const [engineConfig, setEngineConfig] = useState(saved.engineConfig || {});
@@ -577,7 +588,7 @@ export default function RegimeLab({ onClose }) {
           symbols: selCoins, timeframe, days, scope, name: name || undefined,
           max_regimes: maxRegimes, lookback_days: lookback, min_share_pct: minShare,
           confidence_min: confMin, min_hold_days: minHold, train_pct: trainPct,
-          engine, engine_config: engine === 'v2' ? engineConfig : undefined,
+          engine, engine_config: engine === 'v2' ? { ...engineConfig, min_phase_days: minHold } : undefined,
           execution,
         }),
       });
@@ -715,10 +726,11 @@ export default function RegimeLab({ onClose }) {
                 onChange={e => setConfMin(parseInt(e.target.value) || 70)}
                 data-testid="regime-confmin" style={{ width: 50 }} />
             </label>
-            <label className="opt-field" title="Mindesthaltedauer eines Regimes in Tagen">
-              Min. Haltezeit (d)
-              <input type="number" min={0.25} max={60} step={0.25} value={minHold}
-                onChange={e => setMinHold(parseFloat(e.target.value) || 2)}
+            <label className="opt-field"
+              title="Mini-Phasen-Filter: kürzere Auf-/Ab-/Seitwärts-Phasen werden mit dem längeren Nachbarn zusammengelegt – weniger Mini-Regime, handelbarere Abschnitte. 0 = automatisch (~1% des Zeitraums)">
+              Min. Phasendauer (d)
+              <input type="number" min={0} max={60} step={0.5} value={minHold}
+                onChange={e => setMinHold(parseFloat(e.target.value) || 0)}
                 data-testid="regime-minhold" style={{ width: 55 }} />
             </label>
             <button className="opt-run" onClick={startAnalysis} disabled={jobBlocked} data-testid="regime-analyze-btn">

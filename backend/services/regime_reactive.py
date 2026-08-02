@@ -62,6 +62,41 @@ def detect(f: Dict, cfg: Dict) -> Dict:
     thr = np.clip(mult * _ffill(atr, warm), lo_pct, hi_pct)
     adx_n = np.clip((np.nan_to_num(adx, nan=20.0) - 20.0) / 8.0, 0.0, 1.0)
 
+    # --- Volumen-Bestätigung: auffälliges Volumen zählt doppelt beim Bestätigen ---
+    vol_hot = None
+    if bool(cfg.get("use_volume_confirm", True)) and f.get("volume") is not None:
+        vol = np.nan_to_num(np.asarray(f["volume"], dtype=float), nan=0.0)
+        if n and float(vol.sum()) > 0:
+            w = max(int(round(bpd * 2)), 10)
+            cs = np.concatenate([[0.0], np.cumsum(vol)])
+            idx = np.arange(n)
+            lo_i = np.maximum(idx - w + 1, 0)
+            vma = (cs[idx + 1] - cs[lo_i]) / np.maximum(idx - lo_i + 1, 1)
+            vol_hot = vol > vma * float(cfg.get("volume_boost") or 1.5)
+
+    # --- Multi-Timeframe-Konsens: grobere Sicht (größere Schwelle) als Richtungs-Anker ---
+    htf_dir = np.zeros(n, dtype=np.int8)
+    use_mtf = bool(cfg.get("mtf_confirm", True))
+    if use_mtf and n:
+        thr2 = np.clip(thr * float(cfg.get("mtf_mult") or 2.5), lo_pct, hi_pct * 2)
+        p2 = persist * 2
+        d2, ehi, elo, cu, cd = 0, float(high[0]), float(low[0]), 0, 0
+        for i in range(n):
+            if high[i] >= ehi:
+                ehi = float(high[i])
+            if low[i] <= elo:
+                elo = float(low[i])
+            t2 = thr2[i]
+            if d2 >= 0:
+                cd = cd + 1 if (ehi - close[i]) / max(ehi, 1e-12) * 100.0 >= t2 else 0
+            if d2 <= 0:
+                cu = cu + 1 if (close[i] - elo) / max(elo, 1e-12) * 100.0 >= t2 else 0
+            if d2 >= 0 and cd >= p2:
+                d2, elo, ehi, cu, cd = -1, float(low[i]), float(high[i]), 0, 0
+            elif d2 <= 0 and cu >= p2:
+                d2, ehi, elo, cu, cd = 1, float(high[i]), float(low[i]), 0, 0
+            htf_dir[i] = d2
+
     live_dir = np.zeros(n, dtype=np.int8)     # -1 ab · 0 unbekannt · +1 auf
     leg_prog = np.zeros(n)                    # Fortschritt der Bewegung (%)
     since_ext = np.zeros(n, dtype=np.int64)   # Kerzen ohne neues Extrem
@@ -87,9 +122,11 @@ def detect(f: Dict, cfg: Dict) -> Dict:
             drop = (ext_hi - close[i]) / max(ext_hi, 1e-12) * 100.0
             rise = (close[i] - ext_lo) / max(ext_lo, 1e-12) * 100.0
             if d >= 0:
-                cnt_dn = cnt_dn + 1 if drop >= th else 0
+                cnt_dn = (cnt_dn + (2 if vol_hot is not None and vol_hot[i] else 1)
+                          if drop >= th else 0)
             if d <= 0:
-                cnt_up = cnt_up + 1 if rise >= th else 0
+                cnt_up = (cnt_up + (2 if vol_hot is not None and vol_hot[i] else 1)
+                          if rise >= th else 0)
             if d >= 0 and cnt_dn >= persist:
                 pivots.append({"type": "high", "i": int(ext_hi_i),
                                "price": float(ext_hi), "confirmed_i": i})
@@ -155,6 +192,12 @@ def detect(f: Dict, cfg: Dict) -> Dict:
     # Trend – der Score wird gedeckelt, egal wie groß die Pendel-Bewegung ist.
     cap = 0.30 + 0.60 * np.clip(g, 0.0, 1.0)
     trendiness = np.where(has_ground, np.minimum(trendiness, cap), trendiness)
+    # Multi-Timeframe-Konsens: Zustimmung der groben Sicht stärkt den Score,
+    # Widerspruch dämpft ihn.
+    if use_mtf:
+        agree = (htf_dir == live_dir) & (live_dir != 0)
+        oppose = (htf_dir == -live_dir) & (live_dir != 0) & (htf_dir != 0)
+        trendiness = np.clip(trendiness + 0.08 * agree - 0.12 * oppose, 0.0, 1.0)
 
     # --- Live-3-Zustand (0 ab · 1 seitwärts · 2 auf) mit Persistenz ---
     live3 = np.ones(n, dtype=np.int8)
@@ -253,12 +296,45 @@ def detect(f: Dict, cfg: Dict) -> Dict:
     for lab, (i0, i1) in zip(leg_lab, leg_span):
         final3[i0:i1] = lab
 
+    # --- Mini-Phasen-Filter: zu kurze Abschnitte dem längeren Nachbarn
+    #     zuschlagen (weniger, dafür handelbare Regime) ---
+    mp_days = float(cfg.get("min_phase_days") or 0.0)
+    if mp_days <= 0:
+        mp_days = min(max(n / max(bpd, 1e-9) * 0.01, 0.5), 10.0)  # auto ~1% Zeitraum
+    mp_bars = max(int(round(mp_days * bpd)), persist * 2)
+    final3 = _absorb_short(final3, mp_bars)
+
     return {"live_dir": live_dir, "live3": live3, "final3": final3,
             "trendiness": trendiness, "probs": probs, "conf": conf,
             "thr": thr, "need": need, "retrace": retrace,
             "since_ext": since_ext, "leg_prog": leg_prog,
             "rev_count": rev_count, "pivots": pivots,
-            "warm": min(warm, n), "persist": persist}
+            "warm": min(warm, n), "persist": persist,
+            "min_phase_days": round(mp_days, 2)}
+
+
+def _absorb_short(lab: np.ndarray, min_len: int) -> np.ndarray:
+    """Läufe kürzer als min_len bekommen das Label des längeren Nachbarn."""
+    out = lab.copy()
+    for _ in range(8):
+        runs, s = [], 0
+        for i in range(1, len(out) + 1):
+            if i == len(out) or out[i] != out[s]:
+                runs.append((s, i))
+                s = i
+        changed = False
+        for k, (a, b) in enumerate(runs):
+            if b - a >= min_len or len(runs) == 1:
+                continue
+            left = runs[k - 1] if k > 0 else None
+            right = runs[k + 1] if k < len(runs) - 1 else None
+            ll = (left[1] - left[0]) if left else -1
+            lr = (right[1] - right[0]) if right else -1
+            out[a:b] = out[left[0]] if ll >= lr else out[right[0]]
+            changed = True
+        if not changed:
+            break
+    return out
 
 
 # ---------------------------------------------------------------- Mapping
@@ -331,6 +407,7 @@ def report(det: Dict, cfg: Dict, candles) -> Dict:
     return {"pivots": len(det["pivots"]),
             "avg_delay_days": round(sum(delays) / len(delays), 2) if delays else None,
             "max_delay_days": round(max(delays), 2) if delays else None,
+            "min_phase_days": det.get("min_phase_days"),
             "corrections": items,
             "note": "Phasen beginnen am bestätigten Hoch-/Tiefpunkt (rückwirkend "
                     "korrigiert); detected_ts = wann die Umkehr live erkannt wurde."}

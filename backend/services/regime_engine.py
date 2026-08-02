@@ -100,6 +100,11 @@ DEFAULT_CONFIG: Dict = {
     "persist_candles": 3,             # 2-3 Kerzen Persistenz vor Regime-Wechsel
     "side_leg_atr_mult": 1.5,         # Bewegungen < x * Schwelle = Seitwärts
     "side_stall_days": 0.0,           # kein neues Extrem so lange -> Seitwärts (0 = auto)
+    "min_phase_days": 0.0,            # Mini-Phasen-Filter (0 = auto, ~1% des Zeitraums)
+    "mtf_confirm": True,              # grobere Sicht (größere Schwelle) bestätigt Richtung
+    "mtf_mult": 2.5,                  # Faktor der groben Umkehr-Schwelle
+    "use_volume_confirm": True,       # auffälliges Volumen beschleunigt Bestätigung
+    "volume_boost": 1.5,              # Volumen > x * Durchschnitt = auffällig
     # --- Trend (Multi-Timeframe-Regression) ---
     "horizons_days": [5, 10, 20, 50, 100],
     "horizon_weights": None,          # None = längere Horizonte leicht höher gewichtet
@@ -173,6 +178,18 @@ CONFIG_META = [
      "(kein echter Trend)."),
     ("side_stall_days", "Stillstand bis Seitwärts (Tage)", "Macht der Kurs so "
      "lange kein neues Hoch/Tief mehr, beginnt die Seitwärtsphase (0 = automatisch)."),
+    ("min_phase_days", "Mini-Phasen-Filter (Tage)", "Kürzere Phasen werden dem "
+     "längeren Nachbarn zugeschlagen – weniger Mini-Regime, handelbarere "
+     "Abschnitte. 0 = automatisch (~1% des Zeitraums)."),
+    ("mtf_confirm", "Multi-Timeframe-Konsens", "Eine grobere Sicht (größere "
+     "Umkehr-Schwelle) bestätigt die Richtung – widerspricht sie, wird der "
+     "Trend-Score gedämpft (stabilere Phasen)."),
+    ("mtf_mult", "Konsens-Schwelle (x fein)", "Faktor der groben Umkehr-Schwelle "
+     "gegenüber der feinen (Standard 2.5)."),
+    ("use_volume_confirm", "Volumen-Bestätigung", "Gegenbewegungen mit auffälligem "
+     "Volumen bestätigen Umkehrpunkte schneller (zählen doppelt)."),
+    ("volume_boost", "Volumen-Schwelle (x Ø)", "Ab diesem Vielfachen des "
+     "durchschnittlichen Volumens gilt eine Kerze als auffällig."),
     ("auto_adapt", "Fenster automatisch anpassen", "Horizonte, Bestätigungs- und "
      "Mindesthaltedauer skalieren mit dem analysierten Zeitraum (360 Tage brauchen "
      "andere Fenster als 2000 Tage). Manuell gesetzte Felder bleiben unangetastet."),
@@ -451,6 +468,11 @@ def resolve_config(config: Optional[Dict], timeframe: str, n_bars: int = 10 ** 9
         cfg["persist_candles"] = 3
     _f("side_leg_atr_mult", 0.5, 6.0)
     _f("side_stall_days", 0.0, 60.0)
+    _f("min_phase_days", 0.0, 90.0)
+    cfg["mtf_confirm"] = bool(cfg.get("mtf_confirm", True))
+    _f("mtf_mult", 1.2, 8.0)
+    cfg["use_volume_confirm"] = bool(cfg.get("use_volume_confirm", True))
+    _f("volume_boost", 1.1, 5.0)
 
     # Horizonte in Bars; zu lange Horizonte für die Datenmenge entfernen
     usable = [h for h in hz if int(h * bpd) + 5 < n_bars]
@@ -497,7 +519,7 @@ def resolve_config(config: Optional[Dict], timeframe: str, n_bars: int = 10 ** 9
 # ---------------------------------------------------------------- Features
 def compute_matrix(candles, cfg: Dict) -> Dict[str, np.ndarray]:
     """Alle Regime-Features je Kerze (rein rückblickend)."""
-    high, low, close, _vol = rf.ohlc(candles)
+    high, low, close, vol = rf.ohlc(candles)
     n = len(close)
     logc = np.log(np.maximum(close, rf.EPS))
     tmax = cfg["t_clip"]
@@ -573,7 +595,7 @@ def compute_matrix(candles, cfg: Dict) -> Dict[str, np.ndarray]:
             "vol_raw": vol_raw, "vol_z": vol_z, "daily_vol_pct": daily_vol,
             "r2": r2_stack[primary], "trend_pct_per_day": trend_pct_per_day,
             "t_per_horizon": T, "ret_per_horizon": np.vstack(ret_stack),
-            "high": high, "low": low, "atr_pct": atr_arr,
+            "high": high, "low": low, "atr_pct": atr_arr, "volume": vol,
             "close": close}
 
 

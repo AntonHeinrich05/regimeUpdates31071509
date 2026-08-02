@@ -18,14 +18,37 @@ const fmtDate = (ts) => {
  * Kursverlauf mit farbig hinterlegten Regime-Abschnitten.
  * prices: [[ts, close], ...] · segments: [{regime, from_ts, to_ts}]
  * regimes: [{id,label}] · trainEndTs: optionale Trennlinie Training/Holdout
+ * liveSegments: optionales Band oben (unkorrigierte Live-Erkennung)
  */
-export default function RegimeChart({ title, prices, segments, idealSegments, regimes, model, trainEndTs, height = 190 }) {
+
+// Für die Anzeige zu schmale Abschnitte mit dem Vorgänger zusammenfassen –
+// weniger DOM-Elemente = flüssigerer Chart, optisch identisch.
+const mergeForDisplay = (segments, minWidth) => {
+  const out = [];
+  for (const s of segments || []) {
+    const last = out[out.length - 1];
+    if (last && (s.regime === last.regime || (s.to_ts - s.from_ts) < minWidth)) {
+      last.to_ts = Math.max(last.to_ts, s.to_ts);
+    } else {
+      out.push({ ...s });
+    }
+  }
+  return out;
+};
+
+function RegimeChart({ title, prices, segments, idealSegments, liveSegments, regimes, model, trainEndTs, height = 190 }) {
   const [hidden, setHidden] = useState({});
   const data = useMemo(() => (prices || []).map(p => ({ t: p[0], c: p[1] })), [prices]);
+  const span = data.length ? data[data.length - 1].t - data[0].t : 0;
+  const minW = span / 300;
+  const dispSegments = useMemo(() => mergeForDisplay(segments, minW), [segments, minW]);
+  const dispLive = useMemo(() => mergeForDisplay(liveSegments, minW), [liveSegments, minW]);
+  const dispIdeal = useMemo(() => mergeForDisplay(idealSegments, minW), [idealSegments, minW]);
   if (!data.length) return null;
   const [min, max] = data.reduce((a, p) => [Math.min(a[0], p.c), Math.max(a[1], p.c)],
     [Infinity, -Infinity]);
   const pad = (max - min) * 0.04;
+  const band = (max - min + 2 * pad) * 0.07;
   const labelOf = (rid) => (regimes || []).find(r => r.id === rid)?.label || `Regime ${rid + 1}`;
 
   return (
@@ -33,15 +56,21 @@ export default function RegimeChart({ title, prices, segments, idealSegments, re
       {title && <div className="rl-chart-title">{title}</div>}
       <ResponsiveContainer width="100%" height={height}>
         <ComposedChart data={data} margin={{ top: 4, right: 8, bottom: 0, left: 0 }}>
-          {(segments || []).filter(s => !hidden[s.regime]).map((s, i) => (
+          {dispSegments.filter(s => !hidden[s.regime]).map((s, i) => (
             <ReferenceArea key={i} x1={s.from_ts} x2={s.to_ts}
               y1={min - pad} y2={max + pad}
               fill={regimeColor(s.regime, regimes, model)}
               fillOpacity={regimeOpacity(s.regime, regimes, model)} strokeOpacity={0} />
           ))}
-          {(idealSegments || []).map((s, i) => (
+          {dispLive.map((s, i) => (
+            <ReferenceArea key={`live-${i}`} x1={s.from_ts} x2={s.to_ts}
+              y1={max + pad - band} y2={max + pad}
+              fill={regimeColor(s.regime, regimes, model)}
+              fillOpacity={0.85} strokeOpacity={0} />
+          ))}
+          {dispIdeal.map((s, i) => (
             <ReferenceArea key={`ideal-${i}`} x1={s.from_ts} x2={s.to_ts}
-              y1={min - pad} y2={min - pad + (max - min + 2 * pad) * 0.07}
+              y1={min - pad} y2={min - pad + band}
               fill={regimeColor(s.regime, regimes, model)}
               fillOpacity={0.8} strokeOpacity={0} />
           ))}
@@ -80,3 +109,5 @@ export default function RegimeChart({ title, prices, segments, idealSegments, re
     </div>
   );
 }
+
+export default React.memo(RegimeChart);

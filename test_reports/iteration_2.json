@@ -1,0 +1,33 @@
+{
+  "summary": "Iteration 2 acceptance PASSED end-to-end. Backend: engine defaults expose all new keys (min_phase_days, mtf_confirm, mtf_mult, use_volume_confirm, volume_boost) in both cfg and meta. Fresh 15m/180d cloud analysis with engine_config.min_phase_days=0 completes, delivers combined.per_symbol.BTCUSDT.segments with a reasonable count (well below 60), corrections.min_phase_days > 0 (auto ~5.5d from live run), and non-empty live_segments. Analysis with min_phase_days=5 yields fewer/equal segments than the auto run. Existing regression suite tests/test_regime_reactive_and_worker.py stays green (10/10, run serially -n0 to avoid the 409 single-job race with the parallel iter2 tests). Frontend: Admin session persisted; Regime-Lab opens; new analyze form shows 'Min. Phasendauer (d)' input (data-testid='regime-minhold') with default 0. Opening the freshly created 15m/180d iter2 analyses shows the header 'Mini-Phasen-Filter 5.0d' (fixed) and 'Mini-Phasen-Filter auto' (auto) as specified. 'Live-Sicht einblenden' checkbox (data-testid='regime-show-live') and 'Rückblick-Vergleich einblenden' checkbox (data-testid='regime-show-ideal') are both present. Toggling live ON adds the top band (ReferenceArea paths jump from 15 → 41; unchecking returns to 15); enabling ideal + live keeps total paths at 63 (well under the 350 threshold). 0 console errors while toggling.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_regime_iter2_miniphase_mtf_volume.py",
+    "/app/backend/tests/test_regime_reactive_and_worker.py",
+    "/app/test_reports/pytest/iter2_miniphase.xml",
+    "/app/test_reports/pytest/iter2_regression.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "RegimeLab.js line ~591 always overwrites engine_config.min_phase_days with the minHold state on POST /analyze; if a user tweaks min_phase_days via RegimeEngineSettings (advanced config), that value will be silently clobbered by the top-level 'Min. Phasendauer' field. Consider merging with precedence to the explicit engine_config setting.",
+    "Header text uses `model?.config?.min_phase_days ? Xd : 'auto'` – if a user explicitly sets a numeric 0 they see 'auto', which matches the backend auto-branch, so semantically fine, but consider clarifying in the tooltip."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_regime_iter2_miniphase_mtf_volume.py"
+  ],
+  "success_rate": {"backend": "100% (5/5 new iter2 + 10/10 regression)", "frontend": "100% (all listed acceptance points)"},
+  "test_credentials": "Admin / admin (from /app/memory/test_credentials.md)",
+  "seed_data_creation": "Two fresh cloud analyses created via pytest (BTCUSDT 15m/180d): 'iter2-auto2' (min_phase_days=0 → auto ~5.5d) and 'iter2-mp5' (min_phase_days=5). Additional temporary analyses named 'iter2-auto' from earlier fixture run. These carry the new corrections.min_phase_days field and live_segments payload for follow-up runs.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Iter2 backend test lives at /app/backend/tests/test_regime_iter2_miniphase_mtf_volume.py and finishes in ~15s because the regime-lab analyze endpoint returned very quickly when reusing the same payload; it does NOT parallelise safely with test_regime_reactive_and_worker.py (both start jobs → single-job 409). Run either separately or use `-n0`. Frontend live-band renders as ReferenceAreas in the top ~7% of the chart Y range (via RegimeChart.js mergeForDisplay + liveSegments overlay). Segment path count for 15m/180d stays under 65 with default settings, well within the 350 threshold.",
+  "rca of the issue": "n/a – no bugs found in this iteration."
+}
