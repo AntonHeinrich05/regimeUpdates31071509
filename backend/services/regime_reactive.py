@@ -76,16 +76,22 @@ def detect(f: Dict, cfg: Dict) -> Dict:
 
     # --- Multi-Timeframe-Konsens: grobere Sicht (größere Schwelle) als Richtungs-Anker ---
     htf_dir = np.zeros(n, dtype=np.int8)
+    htf_since = np.zeros(n, dtype=np.int64)   # Kerzen ohne neues Extrem (grobe Sicht)
     use_mtf = bool(cfg.get("mtf_confirm", True))
     if use_mtf and n:
         thr2 = np.clip(thr * float(cfg.get("mtf_mult") or 2.5), lo_pct, hi_pct * 2)
         p2 = persist * 2
         d2, ehi, elo, cu, cd = 0, float(high[0]), float(low[0]), 0, 0
+        e_i = 0
         for i in range(n):
             if high[i] >= ehi:
                 ehi = float(high[i])
+                if d2 >= 0:
+                    e_i = i
             if low[i] <= elo:
                 elo = float(low[i])
+                if d2 <= 0:
+                    e_i = i
             t2 = thr2[i]
             if d2 >= 0:
                 cd = cd + 1 if (ehi - close[i]) / max(ehi, 1e-12) * 100.0 >= t2 else 0
@@ -93,15 +99,19 @@ def detect(f: Dict, cfg: Dict) -> Dict:
                 cu = cu + 1 if (close[i] - elo) / max(elo, 1e-12) * 100.0 >= t2 else 0
             if d2 >= 0 and cd >= p2:
                 d2, elo, ehi, cu, cd = -1, float(low[i]), float(high[i]), 0, 0
+                e_i = i
             elif d2 <= 0 and cu >= p2:
                 d2, ehi, elo, cu, cd = 1, float(high[i]), float(low[i]), 0, 0
+                e_i = i
             htf_dir[i] = d2
+            htf_since[i] = i - e_i
 
     live_dir = np.zeros(n, dtype=np.int8)     # -1 ab · 0 unbekannt · +1 auf
     leg_prog = np.zeros(n)                    # Fortschritt der Bewegung (%)
     since_ext = np.zeros(n, dtype=np.int64)   # Kerzen ohne neues Extrem
     retrace = np.zeros(n)                     # Gegenbewegung vom Extrem (%)
     rev_count = np.zeros(n, dtype=np.int64)   # laufende Bestätigungs-Kerzen
+    since_conf = np.zeros(n, dtype=np.int64)  # Kerzen seit letzter Pivot-Bestätigung
     ground = np.full(n, np.nan)               # neuer Boden: HH/HL bzw. LL/LH
     pivots = []                               # Pivot gleicher Art (in x Schwellen)
 
@@ -112,6 +122,7 @@ def detect(f: Dict, cfg: Dict) -> Dict:
         pivot_price = float(close[0])
         last_hi_piv = last_lo_piv = None      # letzter Pivot je Art
         prev_hi_piv = prev_lo_piv = None      # vorletzter (für HL/LH-Vergleich)
+        last_conf_i = 0
         cnt_up = cnt_dn = 0
         for i in range(n):
             if high[i] >= ext_hi:
@@ -149,7 +160,9 @@ def detect(f: Dict, cfg: Dict) -> Dict:
                 ext_hi, ext_hi_i = float(high[j0 + k]), j0 + k
                 ext_lo, ext_lo_i = float(low[i]), i
                 cnt_up = cnt_dn = 0
+                last_conf_i = i
             live_dir[i] = d
+            since_conf[i] = i - last_conf_i
             if d > 0:
                 leg_prog[i] = (ext_hi - pivot_price) / max(pivot_price, 1e-12) * 100.0
                 since_ext[i] = i - ext_hi_i
@@ -199,26 +212,48 @@ def detect(f: Dict, cfg: Dict) -> Dict:
         oppose = (htf_dir == -live_dir) & (live_dir != 0) & (htf_dir != 0)
         trendiness = np.clip(trendiness + 0.08 * agree - 0.12 * oppose, 0.0, 1.0)
 
-    # --- Live-3-Zustand (0 ab · 1 seitwärts · 2 auf) mit Persistenz ---
+    # --- Live-3-Zustand (0 ab · 1 seitwärts · 2 auf) ---
+    # Nutzer-Prinzip: Ab dem BESTÄTIGTEN Umkehrpunkt beginnt die neue Phase.
+    # Richtungs-Anker ist die GROBE Sicht (MTF-ZigZag): sie flackert nicht bei
+    # jedem Mini-Pivot – die feinen Pivots liefern Korrekturen & Final-Labels.
+    # Seitwärts nur bei echtem Stillstand oder klarem Boden-Verlust. Zusätzlich
+    # kausale Mindesthaltezeit gegen Rest-Flackern (Richtungswechsel sind davon
+    # ausgenommen, die sind ja bereits bestätigt).
     live3 = np.ones(n, dtype=np.int8)
+    anchor = htf_dir if use_mtf else live_dir
+    a_since = htf_since if use_mtf else since_ext
     in_trend, c_sw = False, 0
+    grace = max(stall // 2, persist * 3)
+    hold = max(persist * 3, int(round(bpd)))   # kausale Mindesthaltezeit ~1 Tag
+    last_change = -hold
+    prev_lab = 1
     for i in range(n):
-        d = live_dir[i]
+        d = anchor[i]
         if d == 0:
             live3[i] = 1
-            in_trend, c_sw = False, 0
+            prev_lab, in_trend, c_sw = 1, False, 0
             continue
-        if i and live_dir[i - 1] != d:
-            in_trend, c_sw = True, 0    # frischer Umkehrpunkt -> neuer Trend
+        if i and anchor[i - 1] != d:
+            in_trend, c_sw = True, 0    # bestätigter Umkehrpunkt -> neue Trendphase
         if in_trend:
-            c_sw = c_sw + 1 if trendiness[i] < 0.45 else 0
+            stall_hit = a_since[i] > stall and retrace[i] < thr[i]
+            failed = (np.isfinite(ground[i]) and ground[i] < -0.5
+                      and since_conf[i] > grace)
+            c_sw = c_sw + 1 if (stall_hit or failed) else 0
             if c_sw >= persist:
                 in_trend, c_sw = False, 0
         else:
-            c_sw = c_sw + 1 if trendiness[i] > 0.58 else 0
+            resume = a_since[i] <= persist or trendiness[i] > 0.60
+            c_sw = c_sw + 1 if resume else 0
             if c_sw >= persist:
                 in_trend, c_sw = True, 0
-        live3[i] = (2 if d > 0 else 0) if in_trend else 1
+        lab = (2 if d > 0 else 0) if in_trend else 1
+        if lab != prev_lab:
+            flip = prev_lab in (0, 2) and lab in (0, 2)
+            if flip or i - last_change >= hold:
+                last_change = i
+                prev_lab = lab
+        live3[i] = prev_lab
 
     # --- Wahrscheinlichkeiten je Klasse (gradueller Output) ---
     p_leg = 0.20 + 0.75 * trendiness
@@ -244,6 +279,7 @@ def detect(f: Dict, cfg: Dict) -> Dict:
     leg_lab, leg_span = [], []
     last_piv = {"high": None, "low": None}
     prev_piv = {"high": None, "low": None}
+    hist = {"high": [], "low": []}
     for k in range(len(bounds) - 1):
         i0, p0, _t0 = bounds[k]
         i1, p1, t1 = bounds[k + 1]
@@ -251,22 +287,30 @@ def detect(f: Dict, cfg: Dict) -> Dict:
             continue
         amp = abs(p1 - p0) / max(abs(p0), 1e-12) * 100.0
         th_leg = float(np.mean(need[i0:i1 + 1]))
-        margin = 0.3 * float(np.mean(thr[i0:i1 + 1]))
-        checks = []
-        if t1 == "high":   # Aufwärts-Leg: HH + HL nötig
-            if last_piv["high"] is not None:
-                checks.append(p1 > last_piv["high"] * (1 + margin / 100.0))
+        # Marge skaliert mit Schwunggröße: ein "neues Extrem" muss im Verhältnis
+        # zum Pendel-Ausschlag deutlich sein (Range-Rauschen zählt nicht).
+        margin = max(0.3 * float(np.mean(thr[i0:i1 + 1])), 0.15 * amp)
+        primary = None    # neues Extrem (HH bzw. LL) – Pflicht
+        secondary = None  # Gegenseite (HL bzw. LH) – bei großer Bewegung verzichtbar
+        if t1 == "high":   # Aufwärts-Leg: neues Hoch über den letzten Hochs
+            if hist["high"]:
+                primary = p1 > max(hist["high"][-3:]) * (1 + margin / 100.0)
             if prev_piv["low"] is not None:
-                checks.append(p0 > prev_piv["low"] * (1 + margin / 100.0))
-        elif t1 == "low":  # Abwärts-Leg: LL + LH nötig
-            if last_piv["low"] is not None:
-                checks.append(p1 < last_piv["low"] * (1 - margin / 100.0))
+                secondary = p0 > prev_piv["low"] * (1 + margin / 100.0)
+        elif t1 == "low":  # Abwärts-Leg: neues Tief unter den letzten Tiefs
+            if hist["low"]:
+                primary = p1 < min(hist["low"][-3:]) * (1 - margin / 100.0)
             if prev_piv["high"] is not None:
-                checks.append(p0 < prev_piv["high"] * (1 - margin / 100.0))
-        new_ground = all(checks) if checks else True
+                secondary = p0 < prev_piv["high"] * (1 - margin / 100.0)
         if t1:
             prev_piv[t1], last_piv[t1] = last_piv[t1], p1
-        is_trend = amp >= th_leg and (new_ground or amp >= 4.0 * th_leg)
+            hist[t1].append(p1)
+        # Trend: neues Extrem ist Pflicht; volle Dow-Struktur ODER klar große
+        # Bewegung; Mindest-Amplitude weich (langsame stetige Trends zählen).
+        new_ext = primary if primary is not None else True
+        structure = secondary if secondary is not None else True
+        is_trend = (new_ext and (structure or amp >= 1.5 * th_leg)
+                    and amp >= 0.7 * th_leg)
         leg_lab.append((2 if p1 > p0 else 0) if is_trend else 1)
         leg_span.append((i0, i1))
     # Pullbacks glätten (iterativ): benachbarte gleiche Legs zusammenfassen,
@@ -289,7 +333,7 @@ def detect(f: Dict, cfg: Dict) -> Dict:
                 lb = leg_span[k][1] - leg_span[k][0]
                 lc = leg_span[k + 1][1] - leg_span[k + 1][0]
                 if lb < la + lc:
-                    leg_lab[k] = a
+                    leg_lab[k] = a      # Seitwärts-Pause im Trend
                     changed = True
         if not changed:
             break
@@ -300,7 +344,7 @@ def detect(f: Dict, cfg: Dict) -> Dict:
     #     zuschlagen (weniger, dafür handelbare Regime) ---
     mp_days = float(cfg.get("min_phase_days") or 0.0)
     if mp_days <= 0:
-        mp_days = min(max(n / max(bpd, 1e-9) * 0.01, 0.5), 10.0)  # auto ~1% Zeitraum
+        mp_days = min(max(n / max(bpd, 1e-9) * 0.004, 0.5), 4.0)  # auto ~0.4% Zeitraum
     mp_bars = max(int(round(mp_days * bpd)), persist * 2)
     final3 = _absorb_short(final3, mp_bars)
 
