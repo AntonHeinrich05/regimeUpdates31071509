@@ -430,6 +430,31 @@ user_problem_statement: >
   (Standard aus); (4) EMA-Kreuzungen als Info im Payload.
 
 backend:
+  - task: "Detektor 'ema': Regime = EMA-Steigung (regime_reactive._detect_ema, Dispatch in detect())"
+    implemented: true
+    working: true
+    file: "backend/services/regime_reactive.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: "NA"
+        agent: "main"
+        comment: >
+          Neuer wählbarer Detektor (Nutzer-Idee 'EMA-9-Steigung als Regime'):
+          LIVE = kausale EMA-Steigung (Hysterese + Stabilitätsfilter),
+          FINAL = zentrierte lag-freie Steigung + Mindest-Phase (auto ~0.7%
+          des Zeitraums, 1-7d). Defaults empirisch: ema_regime_days=14,
+          thr=0.18, smooth=1d, persist=1d (9/5 wählbar). Messung 720d/1h:
+          Live=Final 74-77%, Holdout 76/86%, Trend-Hit 76-77%, Validierung
+          passed 0.0%, Final-Phasen Ø 19d, Rally 2024 wird als Aufwärts
+          gelabelt. E2E-Analyse ra_3ae5bcba erzeugt. detect() dispatcht auf
+          cfg.detector=='ema'; resolve_config erlaubt jetzt
+          regression|reactive|ema + 4 neue Keys (ema_regime_*).
+      - working: true
+        agent: "main"
+        comment: "pytest tests/test_regime_engine.py nach Umbau: 28 passed, nur die 2 VORBESTEHENDEN Fails."
+
   - task: "EMA-Konfiguration in Engine (DEFAULT_CONFIG/CONFIG_META/resolve_config: use_ema_confirm, ema_fast/mid/slow_days, ema_slope_thr, ema_persist_days, chart_ema_days)"
     implemented: true
     working: true
@@ -568,7 +593,7 @@ frontend:
 metadata:
   created_by: "main_agent"
   version: "7.0"
-  test_sequence: 2
+  test_sequence: 3
   run_ui: false
 
 test_plan:
@@ -624,3 +649,43 @@ agent_communication:
       Backend läuft extern auf https://regime-lab-pro.preview.emergentagent.com/api (FastAPI
       auf Port 8001, CRA-Proxy). Admin-Login: Admin/admin. WICHTIG: Nur 1 Regime-Lab-Job
       gleichzeitig erlaubt (409 Conflict). Die 2 vorbestehenden pytest-Fails NICHT debuggen.
+  - agent: "testing"
+    message: >
+      ITERATION 7 - EMA Detector Testing abgeschlossen (Review Request). Alle 5 Tests erfolgreich:
+      
+      TEST 1 - GET /api/regime-lab/engine/defaults:
+      ✅ config.detector='reactive' (Standard bleibt)
+      ✅ config.ema_regime_days=14, ema_regime_thr=0.18, ema_regime_smooth_days=1.0, ema_regime_persist_days=1.0
+      ✅ meta enthält alle ema_regime_* Keys mit label+help
+      ✅ detector-Hilfetext erwähnt 'ema'
+      
+      TEST 2 - GET /api/regime-lab/ra_3ae5bcba (bestehende EMA-Analyse):
+      ✅ model.config.detector='ema'
+      ✅ BTCUSDT: 34 segments, 123 live_segments, live_agreement.direction_pct=73.7 (>70)
+      ✅ BTCUSDT: validation.passed=True, violation_bars_pct=0.0
+      ✅ BTCUSDT: corrections.pivots=0 (EMA-Detektor hat keine Umkehrpunkte), ema_crosses=50 Einträge
+      ✅ ETHUSDT: 41 segments, 111 live_segments, live_agreement.direction_pct=77.3 (>70)
+      ✅ ETHUSDT: validation.passed=True, violation_bars_pct=0.0
+      ✅ ETHUSDT: corrections.pivots=0, ema_crosses=44 Einträge
+      
+      TEST 3 - POST /api/regime-lab/analyze (detector=ema, regime_mode=5, ema_regime_days=9):
+      ✅ Job erfolgreich (2s, Daten gecacht)
+      ✅ model.config.detector='ema', ema_regime_days=9, regime_mode=5
+      ✅ per_symbol.BTCUSDT.segments nutzen Regime-IDs [0,1,2,3,4] (Modus 5 funktioniert)
+      ✅ live_agreement vorhanden (direction_pct=67.3, holdout=51.3, trend_hit=76.8)
+      ✅ Kein 500/Fehler
+      
+      TEST 4 - POST /api/regime-lab/analyze (detector=reactive, Regression):
+      ✅ Job erfolgreich (2s)
+      ✅ per_symbol.BTCUSDT.corrections.pivots=55 (>0, reaktiver Detektor liefert Umkehrpunkte)
+      ✅ live_agreement vorhanden (direction_pct=62.4, holdout=44.2, trend_hit=79.4)
+      
+      TEST 5 - pytest tests/test_regime_engine.py:
+      ✅ 28 passed, 2 failed (GENAU die 2 vorbestehenden)
+      ✅ test_validation_passes_on_clean_series[0.25-2.0-86]
+      ✅ test_scenario_bank_all_plausible
+      ✅ KEINE neuen Fehler, keine Regression
+      
+      Test-Datei: /app/backend_test_ema_detector.py (5/5 tests passed).
+      KEINE kritischen Fehler gefunden. EMA-Detektor vollständig funktionsfähig.
+      Backend lokal auf http://localhost:8001/api. Admin-Login: Admin/admin.

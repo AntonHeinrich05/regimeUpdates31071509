@@ -118,6 +118,14 @@ DEFAULT_CONFIG: Dict = {
     "ema_slope_thr": 0.22,            # Steigung >= x * Tagesvola => Trend-Beweis
     "ema_persist_days": 1.5,          # Signal muss so lange stabil sein (Anti-Flicker)
     "chart_ema_days": [9, 21, 50, 200],  # im Chart einblendbare EMA-Linien (Tage)
+    # --- Detektor "ema": Regime = Steigung EINER EMA (einfach & intuitiv) ---
+    # Empirisch geprüft (scripts/ema_detector_proto.py): Final nutzt die
+    # ZENTRIERTE (lag-freie) Steigung -> Segmente laufen fast nie netto gegen
+    # ihr Label; Live bleibt streng kausal.
+    "ema_regime_days": 14.0,          # EMA-Periode in Tagen (9/5 = feiner, mehr Wechsel)
+    "ema_regime_thr": 0.18,           # Steigung >= x * Tagesvola => Trend
+    "ema_regime_smooth_days": 1.0,    # Fenster für die Steigungs-Messung
+    "ema_regime_persist_days": 1.0,   # Live-Wechsel erst nach x Tagen stabil
     # --- Trend (Multi-Timeframe-Regression) ---
     "horizons_days": [5, 10, 20, 50, 100],
     "horizon_weights": None,          # None = längere Horizonte leicht höher gewichtet
@@ -180,7 +188,22 @@ CONFIG_META = [
     ("detector", "Erkennungs-Prinzip", "reactive (Standard) = Umkehrpunkte: vom "
      "Tiefpunkt aus beginnt die steigende Phase, vom Hochpunkt aus die fallende, "
      "Seitwärts wenn der Kurs nicht mehr vorankommt – reaktive Bestätigung statt "
-     "Prediction. regression = alte statistische Trend-Erkennung."),
+     "Prediction. ema = Regime folgt der Steigung EINER EMA (z.B. 9 Tage): "
+     "einfach, glatt, intuitiv – Final nutzt die zentrierte (lag-freie) "
+     "Steigung, Live die kausale. regression = alte statistische Trend-Erkennung."),
+    ("ema_regime_days", "EMA-Regime: Periode (Tage)", "Nur Detektor 'ema': "
+     "diese EMA bestimmt das Regime. 14 = Standard (ruhig, beste Holdout-"
+     "Trefferquote im Test), 9 oder 5 = feiner fürs Daytrading (mehr Wechsel, "
+     "weniger Lag)."),
+    ("ema_regime_thr", "EMA-Regime: Trend-Schwelle (x Vola)", "Nur Detektor "
+     "'ema': Steigung pro Tag >= x * Tagesvola => Auf-/Abwärtstrend; fällt sie "
+     "unter die Hälfte davon zurück => Seitwärts (Hysterese)."),
+    ("ema_regime_smooth_days", "EMA-Regime: Steigungs-Fenster (Tage)", "Nur "
+     "Detektor 'ema': über so viele Tage wird die Steigung gemessen. Kleiner = "
+     "reaktiver, größer = glatter."),
+    ("ema_regime_persist_days", "EMA-Regime: Live-Stabilität (Tage)", "Nur "
+     "Detektor 'ema': die Live-Sicht übernimmt einen Wechsel erst, wenn er so "
+     "viele Tage stabil anliegt (Anti-Flicker)."),
     ("rev_atr_mult", "Umkehr-Schwelle (x ATR)", "Ein Hoch-/Tiefpunkt gilt als "
      "Umkehrpunkt, wenn der Kurs um dieses ATR-Vielfache dagegen läuft. "
      "Kleiner = mehr, kürzere Phasen."),
@@ -492,9 +515,12 @@ def resolve_config(config: Optional[Dict], timeframe: str, n_bars: int = 10 ** 9
     cfg["use_di"] = bool(cfg["use_di"])
     cfg["vol_metric"] = "stdev" if str(cfg["vol_metric"]).lower() == "stdev" else "atr"
     # --- Reaktive Erkennung (Umkehrpunkte) ---
-    cfg["detector"] = ("regression"
-                       if str(cfg.get("detector") or "").lower() == "regression"
-                       else "reactive")
+    det_in = str(cfg.get("detector") or "").lower()
+    cfg["detector"] = det_in if det_in in ("regression", "ema") else "reactive"
+    _f("ema_regime_days", 2.0, 100.0)
+    _f("ema_regime_thr", 0.05, 1.0)
+    _f("ema_regime_smooth_days", 0.25, 10.0)
+    _f("ema_regime_persist_days", 0.0, 5.0)
     _f("rev_atr_mult", 0.5, 15.0)
     _f("rev_min_pct", 0.0, 10.0)
     _f("rev_max_pct", 1.0, 60.0)

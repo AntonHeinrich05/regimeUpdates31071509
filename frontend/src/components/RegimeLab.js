@@ -340,7 +340,11 @@ function AnalysisDetail({ analysis, strategies, jobBlocked, execution, onChanged
         {analysis.settings?.train_pct < 100 && ' (Rest = Holdout für den finalen Walk-Forward)'} ·
         {engine === 'v2'
           ? ` Engine v2 · ${(model?.regime_mode || model?.config?.regime_mode || 9)}-Regime-Modus`
-            + ((model?.config?.detector || 'reactive') !== 'regression'
+            + ((model?.config?.detector || 'reactive') === 'ema'
+              ? ` · EMA-Steigungs-Regime (EMA ${fmt(model?.config?.ema_regime_days ?? 9, 0)} Tage`
+                + `, Schwelle ${model?.config?.ema_regime_thr ?? 0.18}×Vola)`
+                + ` · Mini-Phasen-Filter ${model?.config?.min_phase_days ? `${fmt(model.config.min_phase_days, 1)}d` : 'auto'}`
+              : (model?.config?.detector || 'reactive') !== 'regression'
               ? ` · Umkehrpunkt-Erkennung (reaktiv) · Umkehr-Schwelle ${model?.config?.rev_atr_mult ?? 3}×ATR`
                 + ` · Persistenz ${model?.config?.persist_candles ?? 3} Kerzen`
                 + ` · Mini-Phasen-Filter ${model?.config?.min_phase_days ? `${fmt(model.config.min_phase_days, 1)}d` : 'auto'}`

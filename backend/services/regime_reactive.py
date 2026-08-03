@@ -20,6 +20,8 @@ from typing import Dict
 
 import numpy as np
 
+from services import regime_features as rf
+
 logger = logging.getLogger(__name__)
 
 
@@ -115,6 +117,136 @@ def _merged_last(leg_labs, leg_spans, max_legs: int = 80,
 
 
 def detect(f: Dict, cfg: Dict) -> Dict:
+    if str(cfg.get("detector") or "").lower() == "ema":
+        return _detect_ema(f, cfg)
+    return _detect_reactive(f, cfg)
+
+
+def _detect_ema(f: Dict, cfg: Dict) -> Dict:
+    """Detektor 'ema' (Nutzer-Idee): Regime = Steigung EINER EMA (z.B. 9
+    Tage) relativ zur Tagesvolatilität, mit Hysterese.
+    LIVE  = kausale Steigung (Fenster ema_regime_smooth_days, nur
+            Vergangenheit) + Stabilitäts-Filter gegen Flackern.
+    FINAL = ZENTRIERTE, lag-freie Steigung (darf Lookahead nutzen – das ist
+            der Sinn der Final-Sicht) + Mindest-Phasendauer.
+    Empirisch geprüft (scripts/ema_detector_proto.py, BTC+ETH 720d/1h und
+    2000d/1d): Final-Segmente laufen fast nie netto gegen ihr Label
+    (1-4 von ~47 statt 26/49 mit kausalem Final), Trend-Rallys werden klar
+    als Trend gelabelt, Live=Final ~79-90%."""
+    close = np.asarray(f["close"], dtype=float)
+    n = len(close)
+    bpd = max(float(cfg.get("bars_per_day") or 24.0), 1e-9)
+    dvol = np.nan_to_num(np.asarray(f["daily_vol_pct"], dtype=float), nan=2.0)
+    dvol = np.where(dvol <= 0, 2.0, dvol)
+    days = float(cfg.get("ema_regime_days") or 9.0)
+    span = max(int(round(days * bpd)), 2)
+    ema = rf.ema(close, span)
+    thr = max(float(cfg.get("ema_regime_thr") or 0.18), 0.01)
+    lo = thr * 0.5                                   # Hysterese: erst unter
+    k = max(int(round(float(cfg.get("ema_regime_smooth_days") or 1.0) * bpd)), 1)
+
+    def _slope_n(shift_back: int, shift_fwd: int) -> np.ndarray:
+        w = shift_back + shift_fwd
+        sn = np.zeros(n)
+        if n > w > 0:
+            seg = (ema[w:] / np.maximum(ema[:-w], 1e-12) - 1.0) * 100.0 / (w / bpd)
+            sn[shift_back:n - shift_fwd] = seg
+            sn[n - shift_fwd:] = sn[n - shift_fwd - 1] if shift_fwd else 0.0
+        return sn / dvol
+
+    sn_live = _slope_n(k, 0)                         # kausal
+    h = max(int(round(k / 2)), 1)
+    sn_final = _slope_n(h, h) if n > 2 * h else sn_live.copy()
+    if n > 2 * h:                                    # Rand: kausal auffüllen
+        sn_final[n - h:] = sn_live[n - h:]
+
+    def _labels(sn) -> np.ndarray:
+        lab = np.ones(n, dtype=np.int8)
+        cur = 1
+        for i in range(n):
+            s = sn[i]
+            if cur == 2:
+                cur = 0 if s <= -thr else (1 if s < lo else 2)
+            elif cur == 0:
+                cur = 2 if s >= thr else (1 if s > -lo else 0)
+            else:
+                cur = 2 if s >= thr else (0 if s <= -thr else 1)
+            lab[i] = cur
+        return lab
+
+    live3 = _labels(sn_live)
+    # Kausaler Stabilitäts-Filter: ein Wechsel wird erst übernommen, wenn das
+    # neue Label 'stab' Kerzen in Folge anliegt (Anti-Flicker, kostet nur an
+    # den Wechseln etwas Lag).
+    stab = max(int(round(float(cfg.get("ema_regime_persist_days") or 0.5) * bpd)), 1)
+    if stab > 1:
+        out = live3.copy()
+        cur = int(live3[0])
+        pend, cnt = cur, 0
+        for i in range(n):
+            v = int(live3[i])
+            if v == cur:
+                pend, cnt = cur, 0
+            elif v == pend:
+                cnt += 1
+                if cnt >= stab:
+                    cur, cnt = pend, 0
+            else:
+                pend, cnt = v, 1
+            out[i] = cur
+        live3 = out
+
+    mp_days = float(cfg.get("min_phase_days") or 0.0)
+    if mp_days <= 0:
+        # auto: ~0.7% des Zeitraums (720d -> ~5d) – ruhige, tradebare Phasen
+        mp_days = min(max(n / bpd * 0.007, 1.0), 7.0)
+    mp_bars = max(int(round(mp_days * bpd)), 2)
+    final3 = _absorb_short(_labels(sn_final), mp_bars)
+
+    warm = min(span, n)
+    live_dir = (live3.astype(np.int8) - 1)
+    trendiness = np.clip(np.abs(sn_live) / (2.0 * thr), 0.0, 1.0)
+    conf = np.clip(np.abs(sn_live) / thr, 0.15, 1.0)
+    conf[live3 == 1] = np.clip(1.0 - np.abs(sn_live[live3 == 1]) / thr, 0.15, 1.0)
+    # Frühwarnung: 'Gegenbewegung' = wie weit ist die Steigung vom Kipppunkt
+    # entfernt (voll = Steigung hätte das Gegen-Vorzeichen der Schwelle).
+    retrace = np.clip(thr - live_dir * sn_live, 0.0, None)
+    retrace[live_dir == 0] = 0.0
+    thr_arr = np.full(n, 2.0 * thr)
+    zeros = np.zeros(n)
+    probs = np.zeros((n, 3))
+    z = np.clip(sn_live / (2.0 * thr), -1.4, 1.4)
+    probs[:, 2] = np.clip(0.34 + 0.33 * z, 0.02, 0.96)
+    probs[:, 0] = np.clip(0.34 - 0.33 * z, 0.02, 0.96)
+    probs[:, 1] = np.clip(1.0 - probs[:, 0] - probs[:, 2], 0.02, 0.96)
+    probs /= probs.sum(axis=1, keepdims=True)
+
+    # EMA-Kreuzungen (Info fürs Frontend, wie beim reaktiven Detektor)
+    ema_crosses = []
+    if f.get("ema_fast") is not None:
+        ef = np.asarray(f["ema_fast"], dtype=float)
+        em2 = np.asarray(f["ema_mid"], dtype=float)
+        es2 = np.asarray(f["ema_slow"], dtype=float)
+        for a, b, pair in ((ef, em2, "fast_mid"), (em2, es2, "mid_slow")):
+            sgn = np.sign(a - b)
+            flips = np.where((sgn[1:] != sgn[:-1]) & (sgn[1:] != 0)
+                             & (sgn[:-1] != 0))[0] + 1
+            for i in flips:
+                ema_crosses.append({"i": int(i), "pair": pair,
+                                    "dir": int(sgn[i])})
+        ema_crosses.sort(key=lambda x: x["i"])
+
+    return {"live_dir": live_dir, "live3": live3, "final3": final3,
+            "trendiness": trendiness, "probs": probs, "conf": conf,
+            "thr": thr_arr, "need": np.full(n, float(stab)),
+            "retrace": retrace, "since_ext": zeros, "leg_prog": trendiness,
+            "rev_count": np.zeros(n, dtype=int), "pivots": [],
+            "ema_dir": live_dir.copy(), "ema_crosses": ema_crosses,
+            "warm": int(warm), "persist": stab,
+            "min_phase_days": round(mp_days, 2)}
+
+
+def _detect_reactive(f: Dict, cfg: Dict) -> Dict:
     """Kern: Umkehrpunkte + Live-/Final-Labels + Wahrscheinlichkeiten."""
     high = np.asarray(f["high"], dtype=float)
     low = np.asarray(f["low"], dtype=float)

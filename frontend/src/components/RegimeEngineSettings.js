@@ -131,6 +131,19 @@ export default function RegimeEngineSettings({ engine, setEngine, config, setCon
         </label>
       );
     }
+    if (m.key === 'detector') {
+      return (
+        <label className="opt-field" key={m.key} title={m.help}>
+          {m.label}
+          <select value={v || 'reactive'} onChange={e => set('detector', e.target.value)}
+            data-testid="engine-cfg-detector">
+            <option value="reactive">Umkehrpunkte (Standard)</option>
+            <option value="ema">EMA-Steigung (einfach & glatt)</option>
+            <option value="regression">Regression (alt)</option>
+          </select>
+        </label>
+      );
+    }
     return (
       <label className="opt-field" key={m.key} title={m.help}>
         {m.label}{adapted && ADAPTED_KEYS.includes(m.key) && !userSet(m.key) ? ' (auto)' : ''}
