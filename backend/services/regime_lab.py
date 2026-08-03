@@ -88,6 +88,35 @@ def _downsample(candles: List[Dict], max_pts: int = CHART_MAX_POINTS) -> List[Li
     return pts
 
 
+def _ema_payload(candles: List[Dict], timeframe: str, ema_days,
+                 max_pts: int = CHART_MAX_POINTS) -> Dict[str, List[List]]:
+    """EMA-Linien (Tages-Perioden) fürs Chart – identische Abtastung wie
+    _downsample, damit die Punkte zeitlich zu den Kurs-Punkten passen."""
+    import numpy as np
+    from services import regime_features as rf
+    bpd = rf.bars_per_day(timeframe)
+    close = np.array([float(c["close"]) for c in candles], dtype=float)
+    step = max(len(candles) // max_pts, 1)
+    out: Dict[str, List[List]] = {}
+    for d in (ema_days or []):
+        try:
+            dd = float(d)
+        except (TypeError, ValueError):
+            continue
+        span = max(int(round(dd * bpd)), 2)
+        if span >= len(close):
+            continue
+        e = rf.ema(close, span)
+        pts = [[int(candles[i]["timestamp"]), float(round(float(e[i]), 8))]
+               for i in range(0, len(candles), step)]
+        if pts and pts[-1][0] != int(candles[-1]["timestamp"]):
+            pts.append([int(candles[-1]["timestamp"]),
+                        float(round(float(e[-1]), 8))])
+        key = str(int(dd)) if dd.is_integer() else str(dd)
+        out[key] = pts
+    return out
+
+
 def _segments_payload(candles: List[Dict], labels: List) -> List[Dict]:
     out = []
     for (s, e, rid) in rg.segments_from_labels(labels):
@@ -371,6 +400,9 @@ async def run_analysis(job_id: str, body: Dict, db):
 
         job["phase"] = "Analyse speichern"
         job["progress"] = 95
+        chart_ema_days = engine_config.get("chart_ema_days") \
+            if isinstance(engine_config.get("chart_ema_days"), (list, tuple)) else None
+        chart_ema_days = list(chart_ema_days or [9, 21, 50, 200])
         aid = f"ra_{uuid.uuid4().hex[:8]}"
         doc = {"id": aid,
                "job_id": job_id,
@@ -388,6 +420,8 @@ async def run_analysis(job_id: str, body: Dict, db):
                                 if engine == "v2" else None)},
                "bounds": bounds,
                "chart": {sym: _downsample(c) for sym, c in histories.items()},
+               "chart_emas": {sym: _ema_payload(c, timeframe, chart_ema_days)
+                              for sym, c in histories.items()},
                "combined": combined, "per_coin": per_coin,
                "kept": {}, "assignments": {}, "walkforward": {},
                "created_at": datetime.now(timezone.utc).isoformat()}

@@ -105,6 +105,19 @@ DEFAULT_CONFIG: Dict = {
     "mtf_mult": 2.5,                  # Faktor der groben Umkehr-Schwelle
     "use_volume_confirm": True,       # auffälliges Volumen beschleunigt Bestätigung
     "volume_boost": 1.5,              # Volumen > x * Durchschnitt = auffällig
+    # --- EMA-Trendlinien (Regime-Bestätigung + Chart-Anzeige) ---
+    # Empirisch getestet (scripts/ema_testbed.py, BTC+ETH 720d/1h und 2000d/1d):
+    # Steigungs-geprüfte EMAs mit festen TAGES-Perioden verbessern die kausale
+    # Live-Sicht (Holdout-Trefferquote +2pp, Trend-Treffer +5pp, Lag auf langen
+    # Zeiträumen -8 Tage). Reine Stack-Ordnung (9>50>200) ohne Steigungs-Check
+    # verschlechtert dagegen – EMAs laufen am Trend-ENDE nach.
+    "use_ema_confirm": True,          # EMA-Signal überstimmt Live-Seitwärts
+    "ema_fast_days": 9.0,             # schnelle EMA – Frische-Check (Steigungs-Vorzeichen)
+    "ema_mid_days": 21.0,             # mittlere EMA – ihre Steigung ist das Signal
+    "ema_slow_days": 50.0,            # langsame EMA – Richtungs-Anker (Seite zählt)
+    "ema_slope_thr": 0.22,            # Steigung >= x * Tagesvola => Trend-Beweis
+    "ema_persist_days": 1.5,          # Signal muss so lange stabil sein (Anti-Flicker)
+    "chart_ema_days": [9, 21, 50, 200],  # im Chart einblendbare EMA-Linien (Tage)
     # --- Trend (Multi-Timeframe-Regression) ---
     "horizons_days": [5, 10, 20, 50, 100],
     "horizon_weights": None,          # None = längere Horizonte leicht höher gewichtet
@@ -191,6 +204,28 @@ CONFIG_META = [
      "Volumen bestätigen Umkehrpunkte schneller (zählen doppelt)."),
     ("volume_boost", "Volumen-Schwelle (x Ø)", "Ab diesem Vielfachen des "
      "durchschnittlichen Volumens gilt eine Kerze als auffällig."),
+    ("use_ema_confirm", "EMA-Bestätigung (Live-Sicht)", "Steigungs-geprüfte "
+     "EMA-Trendlinien überstimmen Seitwärts-Phasen der Live-Erkennung: mittlere "
+     "EMA über/unter der langsamen, Kurs auf der richtigen Seite, Steigung der "
+     "mittleren EMA klar über der Tagesvola und schnelle EMA in dieselbe "
+     "Richtung. Empirisch getestet – trifft langsame Trends deutlich früher."),
+    ("ema_fast_days", "EMA schnell (Tage)", "Kurzfristige Trendlinie (Standard 9). "
+     "Ihre Steigungs-Richtung muss zum Signal passen (Frische-Check gegen "
+     "nachlaufende EMAs am Trend-Ende)."),
+    ("ema_mid_days", "EMA mittel (Tage)", "Mittlere Trendlinie (Standard 21). Ihre "
+     "Steigung pro Tag – relativ zur Tagesvolatilität – ist das eigentliche "
+     "Trend-Signal."),
+    ("ema_slow_days", "EMA langsam (Tage)", "Langsame Trendlinie (Standard 50) als "
+     "Richtungs-Anker: Signal nur, wenn die mittlere EMA auf der passenden Seite "
+     "liegt (klassisches Kreuzungs-Prinzip, z.B. Golden/Death Cross)."),
+    ("ema_slope_thr", "EMA-Steigungs-Schwelle (x Vola)", "Die mittlere EMA muss "
+     "mindestens so stark pro Tag steigen/fallen (in Vielfachen der Tagesvola), "
+     "damit das EMA-Signal zählt. Höher = konservativer, weniger Fehlsignale."),
+    ("ema_persist_days", "EMA-Persistenz (Tage)", "Das EMA-Signal muss so viele "
+     "Tage stabil anliegen, bevor es die Live-Sicht überstimmt (Anti-Flicker)."),
+    ("chart_ema_days", "Chart-EMAs (Tage)", "Diese EMA-Linien werden mit der "
+     "Analyse gespeichert und lassen sich im Chart einblenden (Standard: aus) – "
+     "z.B. um Kreuzungen mit Regime-Wechseln zu vergleichen."),
     ("auto_adapt", "Fenster automatisch anpassen", "Horizonte, Bestätigungs- und "
      "Mindesthaltedauer skalieren mit dem analysierten Zeitraum (360 Tage brauchen "
      "andere Fenster als 2000 Tage). Manuell gesetzte Felder bleiben unangetastet."),
@@ -474,6 +509,24 @@ def resolve_config(config: Optional[Dict], timeframe: str, n_bars: int = 10 ** 9
     _f("mtf_mult", 1.2, 8.0)
     cfg["use_volume_confirm"] = bool(cfg.get("use_volume_confirm", True))
     _f("volume_boost", 1.1, 5.0)
+    # --- EMA-Trendlinien ---
+    cfg["use_ema_confirm"] = bool(cfg.get("use_ema_confirm", True))
+    _f("ema_fast_days", 2.0, 100.0)
+    _f("ema_mid_days", 3.0, 250.0)
+    _f("ema_slow_days", 5.0, 500.0)
+    if cfg["ema_mid_days"] <= cfg["ema_fast_days"]:
+        cfg["ema_mid_days"] = round(cfg["ema_fast_days"] * 2.0, 2)
+    if cfg["ema_slow_days"] <= cfg["ema_mid_days"]:
+        cfg["ema_slow_days"] = round(cfg["ema_mid_days"] * 2.0, 2)
+    _f("ema_slope_thr", 0.02, 2.0)
+    _f("ema_persist_days", 0.0, 15.0)
+    try:
+        chart_emas = sorted({round(float(x), 1) for x in
+                             (cfg.get("chart_ema_days") or [])
+                             if 1.0 <= float(x) <= 1000.0})[:6]
+    except (TypeError, ValueError):
+        chart_emas = []
+    cfg["chart_ema_days"] = chart_emas or list(DEFAULT_CONFIG["chart_ema_days"])
 
     # Horizonte in Bars; zu lange Horizonte für die Datenmenge entfernen
     usable = [h for h in hz if int(h * bpd) + 5 < n_bars]
@@ -509,6 +562,10 @@ def resolve_config(config: Optional[Dict], timeframe: str, n_bars: int = 10 ** 9
     cfg["confirm_bars"] = max(int(round(cfg["confirm_days"] * bpd)), 1)
     cfg["min_hold_bars"] = max(int(round(cfg["min_hold_days"] * bpd)), 1)
     cfg["persist_bars"] = cfg["persist_candles"]
+    cfg["ema_fast_bars"] = max(int(round(cfg["ema_fast_days"] * bpd)), 2)
+    cfg["ema_mid_bars"] = max(int(round(cfg["ema_mid_days"] * bpd)), 3)
+    cfg["ema_slow_bars"] = max(int(round(cfg["ema_slow_days"] * bpd)), 4)
+    cfg["ema_persist_bars"] = max(int(round(cfg["ema_persist_days"] * bpd)), 1)
     cfg["stall_bars"] = (max(int(round(cfg["side_stall_days"] * bpd)), 2)
                          if cfg["side_stall_days"] > 0
                          else max(int(round(bpd * 1.5)), cfg["persist_bars"] * 6))
@@ -588,6 +645,21 @@ def compute_matrix(candles, cfg: Dict) -> Dict[str, np.ndarray]:
     trend_pct_per_day = ret_stack[primary] / max(cfg["horizons_days"][primary], 1e-9)
     t_long = t_stack[primary]
 
+    # --- EMA-Trendlinien (schnell/mittel/langsam) + Steigung in %/Tag ---
+    ema_feats = {}
+    for key in ("fast", "mid", "slow"):
+        span = int(cfg.get(f"ema_{key}_bars")
+                   or max(int(round(float(DEFAULT_CONFIG[f"ema_{key}_days"])
+                                    * cfg["bars_per_day"])), 2))
+        e = rf.ema(close, span)
+        k = max(int(round(span * 0.25)), 1)
+        sl = np.zeros(n)
+        if n > k:
+            sl[k:] = ((e[k:] / np.maximum(e[:-k], rf.EPS) - 1.0) * 100.0
+                      / (k / max(cfg["bars_per_day"], 1e-9)))
+        ema_feats["ema_" + key] = e
+        ema_feats["ema_slope_" + key] = sl
+
     return {"score": score, "t_weighted": t_w, "agreement": agreement,
             "adx": adx, "plus_di": pdi, "minus_di": mdi, "efficiency": eff,
             "range_pos": range_pos, "new_high": new_high, "new_low": new_low,
@@ -597,7 +669,7 @@ def compute_matrix(candles, cfg: Dict) -> Dict[str, np.ndarray]:
             "r2": r2_stack[primary], "trend_pct_per_day": trend_pct_per_day,
             "t_per_horizon": T, "ret_per_horizon": np.vstack(ret_stack),
             "high": high, "low": low, "atr_pct": atr_arr, "volume": vol,
-            "close": close}
+            "close": close, **ema_feats}
 
 
 def _bands(f: Dict[str, np.ndarray], cfg: Dict):

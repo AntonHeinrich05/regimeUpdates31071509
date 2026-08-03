@@ -14,11 +14,20 @@ const fmtDate = (ts) => {
   return `${d.getDate()}.${d.getMonth() + 1}.${String(d.getFullYear()).slice(2)}`;
 };
 
+// Farben der einblendbaren EMA-Trendlinien (Reihenfolge = aufsteigende Periode)
+const EMA_PALETTE = ['#64D2FF', '#BF5AF2', '#FF9F0A', '#FF6482', '#66D4CF', '#A2845E'];
+
 /**
  * Kursverlauf mit farbig hinterlegten Regime-Abschnitten.
  * prices: [[ts, close], ...] · segments: [{regime, from_ts, to_ts}]
- * regimes: [{id,label}] · trainEndTs: optionale Trennlinie Training/Holdout
- * liveSegments: optionales Band oben (unkorrigierte Live-Erkennung)
+ * regimes: [{id,label}] · trainEndTs: Trennlinie Training/Holdout
+ * liveSegments: kausale Live-Erkennung (ohne Lookahead). Gibt es einen
+ *   Holdout, wird er als LIVE-PREDICTION gezeichnet: vor der Trennlinie die
+ *   final korrigierten Phasen (mit Lookahead), danach die Live-Sicht in
+ *   LEUCHTENDEREN Farben – die Vergangenheit wird dabei nie umgeschrieben,
+ *   Fehlgriffe + Erkennungs-Lag bleiben sichtbar.
+ * liveBand: optionales Band oben (Live-Sicht über den GESAMTEN Zeitraum)
+ * emas: {"9": [[ts,val],...], ...} einblendbare EMA-Linien (Standard: aus)
  */
 
 // Anzeige-Segmente begrenzen, OHNE das Bild zu verfälschen: pro Zeit-"Pixel"
@@ -75,13 +84,50 @@ const mergeForDisplay = (segments, minWidth) => {
   return out;
 };
 
-function RegimeChart({ title, prices, segments, idealSegments, liveSegments, regimes, model, trainEndTs, height = 190 }) {
+// Segmente auf ein Zeitfenster zuschneiden (für den Holdout-Split)
+const clipSegments = (segments, fromTs, toTs) => {
+  const out = [];
+  for (const s of segments || []) {
+    const a = fromTs != null ? Math.max(s.from_ts, fromTs) : s.from_ts;
+    const b = toTs != null ? Math.min(s.to_ts, toTs) : s.to_ts;
+    if (b > a) out.push({ ...s, from_ts: a, to_ts: b });
+  }
+  return out;
+};
+
+function RegimeChart({ title, prices, segments, idealSegments, liveSegments,
+  regimes, model, trainEndTs, emas, liveBand, height = 190 }) {
   const [hidden, setHidden] = useState({});
-  const data = useMemo(() => (prices || []).map(p => ({ t: p[0], c: p[1] })), [prices]);
+  const [emaOn, setEmaOn] = useState({});
+  const emaKeys = useMemo(
+    () => Object.keys(emas || {}).sort((a, b) => parseFloat(a) - parseFloat(b)),
+    [emas]);
+  const data = useMemo(() => {
+    const rows = (prices || []).map(p => ({ t: p[0], c: p[1] }));
+    for (const k of emaKeys) {
+      const map = new Map((emas[k] || []).map(p => [p[0], p[1]]));
+      for (const r of rows) {
+        const v = map.get(r.t);
+        if (v !== undefined) r['e' + k] = v;
+      }
+    }
+    return rows;
+  }, [prices, emas, emaKeys]);
   const span = data.length ? data[data.length - 1].t - data[0].t : 0;
   const minW = span / 300;
-  const dispSegments = useMemo(() => mergeForDisplay(segments, minW), [segments, minW]);
-  const dispLive = useMemo(() => mergeForDisplay(liveSegments, minW), [liveSegments, minW]);
+  // Holdout-Split: davor die berechnete (final korrigierte) Sicht, danach die
+  // kausale Live-Prediction – leuchtender, damit man sofort sieht: ab hier
+  // ohne Lookahead.
+  const splitLive = Boolean(trainEndTs && (liveSegments || []).length);
+  const dispSegments = useMemo(
+    () => mergeForDisplay(splitLive ? clipSegments(segments, null, trainEndTs) : segments, minW),
+    [segments, splitLive, trainEndTs, minW]);
+  const dispPred = useMemo(
+    () => (splitLive ? mergeForDisplay(clipSegments(liveSegments, trainEndTs, null), minW) : []),
+    [liveSegments, splitLive, trainEndTs, minW]);
+  const dispBand = useMemo(
+    () => (liveBand ? mergeForDisplay(liveSegments, minW) : []),
+    [liveSegments, liveBand, minW]);
   const dispIdeal = useMemo(() => mergeForDisplay(idealSegments, minW), [idealSegments, minW]);
   if (!data.length) return null;
   const [min, max] = data.reduce((a, p) => [Math.min(a[0], p.c), Math.max(a[1], p.c)],
@@ -89,6 +135,13 @@ function RegimeChart({ title, prices, segments, idealSegments, liveSegments, reg
   const pad = (max - min) * 0.04;
   const band = (max - min + 2 * pad) * 0.07;
   const labelOf = (rid) => (regimes || []).find(r => r.id === rid)?.label || `Regime ${rid + 1}`;
+  const predOpacity = (rid) => Math.min(regimeOpacity(rid, regimes, model) * 2.4, 0.62);
+  const segAt = (ts) => {
+    if (splitLive && ts > trainEndTs) {
+      return (liveSegments || []).find(s => ts >= s.from_ts && ts <= s.to_ts);
+    }
+    return (segments || []).find(s => ts >= s.from_ts && ts <= s.to_ts);
+  };
 
   return (
     <div className="rl-chart" data-testid={`regime-chart-${title || 'chart'}`}>
@@ -101,7 +154,13 @@ function RegimeChart({ title, prices, segments, idealSegments, liveSegments, reg
               fill={regimeColor(s.regime, regimes, model)}
               fillOpacity={regimeOpacity(s.regime, regimes, model)} strokeOpacity={0} />
           ))}
-          {dispLive.map((s, i) => (
+          {dispPred.filter(s => !hidden[s.regime]).map((s, i) => (
+            <ReferenceArea key={`pred-${i}`} x1={s.from_ts} x2={s.to_ts}
+              y1={min - pad} y2={max + pad}
+              fill={regimeColor(s.regime, regimes, model)}
+              fillOpacity={predOpacity(s.regime)} strokeOpacity={0} />
+          ))}
+          {dispBand.map((s, i) => (
             <ReferenceArea key={`live-${i}`} x1={s.from_ts} x2={s.to_ts}
               y1={max + pad - band} y2={max + pad}
               fill={regimeColor(s.regime, regimes, model)}
@@ -115,7 +174,10 @@ function RegimeChart({ title, prices, segments, idealSegments, liveSegments, reg
           ))}
           {trainEndTs && (
             <ReferenceLine x={trainEndTs} stroke="#ffa502" strokeDasharray="4 4"
-              label={{ value: 'Holdout →', fill: '#ffa502', fontSize: 10, position: 'insideTopRight' }} />
+              label={{
+                value: splitLive ? 'Live-Prediction →' : 'Holdout →',
+                fill: '#ffa502', fontSize: 10, position: 'insideTopRight',
+              }} />
           )}
           <XAxis dataKey="t" type="number" domain={['dataMin', 'dataMax']}
             tickFormatter={fmtDate} tick={{ fontSize: 10, fill: '#8b90a0' }}
@@ -126,10 +188,18 @@ function RegimeChart({ title, prices, segments, idealSegments, liveSegments, reg
           <Tooltip
             contentStyle={{ background: '#12141d', border: '1px solid #262a38', fontSize: 11 }}
             labelFormatter={(ts) => {
-              const seg = (segments || []).find(s => ts >= s.from_ts && ts <= s.to_ts);
-              return `${fmtDateTime(ts)}${seg ? ` · ${labelOf(seg.regime)}` : ''}`;
+              const seg = segAt(ts);
+              const pred = splitLive && ts > trainEndTs;
+              return `${fmtDateTime(ts)}${seg ? ` · ${labelOf(seg.regime)}` : ''}${pred ? ' · LIVE (ohne Lookahead)' : ''}`;
             }}
-            formatter={(v) => [Number(v).toPrecision(6), 'Kurs']} />
+            formatter={(v, name) => [Number(v).toPrecision(6),
+              name === 'c' ? 'Kurs' : `EMA ${String(name).slice(1)}`]} />
+          {emaKeys.filter(k => emaOn[k]).map((k) => (
+            <Line key={`ema-${k}`} dataKey={`e${k}`} dot={false}
+              stroke={EMA_PALETTE[emaKeys.indexOf(k) % EMA_PALETTE.length]}
+              strokeWidth={1.2} strokeDasharray="0" isAnimationActive={false}
+              connectNulls />
+          ))}
           <Line dataKey="c" dot={false} stroke="#c9cddb" strokeWidth={1.4} isAnimationActive={false} />
         </ComposedChart>
       </ResponsiveContainer>
@@ -144,6 +214,23 @@ function RegimeChart({ title, prices, segments, idealSegments, liveSegments, reg
             #{r.id + 1} {r.label}
           </button>
         ))}
+        {emaKeys.map((k) => (
+          <button key={`ema-${k}`}
+            className={`rl-legend-item ${emaOn[k] ? '' : 'off'}`}
+            onClick={() => setEmaOn(o => ({ ...o, [k]: !o[k] }))}
+            data-testid={`regime-ema-toggle-${k}`}
+            title={`EMA ${k} Tage ein-/ausblenden – z.B. um Kreuzungen mit Regime-Wechseln zu vergleichen`}>
+            <span className="rl-dot"
+              style={{ background: EMA_PALETTE[emaKeys.indexOf(k) % EMA_PALETTE.length] }} />
+            EMA {k}
+          </button>
+        ))}
+        {splitLive && (
+          <span className="opt-small" style={{ alignSelf: 'center', opacity: 0.8 }}
+            title="Rechts der orangen Linie zeigt der Hintergrund die kausale Live-Erkennung (Kerze für Kerze, ohne Zukunftswissen) in leuchtenderen Farben. Die Vergangenheit wird dabei nie umgeschrieben – Fehlgriffe und Erkennungs-Verzögerung bleiben sichtbar.">
+            leuchtend = Live-Prediction (ohne Lookahead)
+          </span>
+        )}
       </div>
     </div>
   );

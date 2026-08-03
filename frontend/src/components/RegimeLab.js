@@ -468,7 +468,8 @@ function AnalysisDetail({ analysis, strategies, jobBlocked, execution, onChanged
             prices={analysis.chart?.[sym]}
             segments={analysis.combined?.per_symbol?.[sym]?.segments}
             idealSegments={showIdeal ? analysis.combined?.per_symbol?.[sym]?.ideal?.segments : null}
-            liveSegments={showLive ? analysis.combined?.per_symbol?.[sym]?.live_segments : null}
+            liveSegments={analysis.combined?.per_symbol?.[sym]?.live_segments}
+            liveBand={showLive} emas={analysis.chart_emas?.[sym]}
             regimes={regimes} model={model} trainEndTs={trainEnd(sym)} />
         ))
         : (
@@ -476,14 +477,15 @@ function AnalysisDetail({ analysis, strategies, jobBlocked, execution, onChanged
             prices={analysis.chart?.[symbol]}
             segments={analysis.per_coin?.[symbol]?.segments}
             idealSegments={showIdeal ? analysis.per_coin?.[symbol]?.ideal?.segments : null}
-            liveSegments={showLive ? analysis.per_coin?.[symbol]?.live_segments : null}
+            liveSegments={analysis.per_coin?.[symbol]?.live_segments}
+            liveBand={showLive} emas={analysis.chart_emas?.[symbol]}
             regimes={regimes} model={model} trainEndTs={trainEnd(symbol)} height={240} />
         )}
       {Object.values(perSymbol).some(v => v?.live_segments?.length) && (
         <label className="opt-check" style={{ paddingBottom: 0 }}
-          title="Band oben im Chart: so hat die Erkennung die Phasen in ECHTZEIT gesehen (ohne rückwirkende Korrektur bis zum Umkehrpunkt). Abweichungen zum Hintergrund = Erkennungsverzögerung an den Umkehrpunkten.">
+          title="Band oben im Chart: so hat die Erkennung die Phasen über den GESAMTEN Zeitraum in Echtzeit gesehen (ohne rückwirkende Korrektur bis zum Umkehrpunkt). Abweichungen zum Hintergrund = Erkennungsverzögerung an den Umkehrpunkten. Der Bereich nach der orangen Holdout-Linie zeigt die Live-Sicht bereits als leuchtenden Hintergrund.">
           <input type="checkbox" checked={showLive} onChange={e => setShowLive(e.target.checked)}
-            data-testid="regime-show-live" /> Live-Sicht einblenden (Erkennungsverzögerung)
+            data-testid="regime-show-live" /> Live-Band über gesamten Zeitraum einblenden
         </label>
       )}
       {Object.values(perSymbol).some(v => v?.ideal?.segments?.length) && (

@@ -444,6 +444,66 @@ def detect(f: Dict, cfg: Dict) -> Dict:
         if drift_dir != 0:
             live3[i] = 2 if drift_dir > 0 else 0
 
+    # --- EMA-Bestätigung (empirisch getestet: scripts/ema_testbed.py) ---
+    # Steigungs-geprüfte EMA-Trendlinien überstimmen Live-SEITWÄRTS-Phasen:
+    # mittlere EMA auf der richtigen Seite der langsamen (Kreuzungs-Prinzip),
+    # Kurs auf der richtigen Seite der mittleren, Steigung der mittleren EMA
+    # klar über der Tagesvola UND schnelle EMA in dieselbe Richtung (Frische-
+    # Check gegen nachlaufende EMAs am Trend-Ende). Bestehende Trend-Labels
+    # werden NIE überstimmt – nur Seitwärts wird zum Trend hochgestuft.
+    ema_dir = np.zeros(n, dtype=np.int8)
+    if bool(cfg.get("use_ema_confirm", True)) and f.get("ema_mid") is not None:
+        em = np.asarray(f["ema_mid"], dtype=float)
+        es = np.asarray(f["ema_slow"], dtype=float)
+        sm = (np.asarray(f["ema_slope_mid"], dtype=float)
+              / np.maximum(dvol_l, 1e-9))
+        sf = (np.asarray(f["ema_slope_fast"], dtype=float)
+              / np.maximum(dvol_l, 1e-9))
+        thr_e = float(cfg.get("ema_slope_thr") or 0.2)
+        e_up = (em > es) & (close > em) & (sm >= thr_e) & (sf > 0)
+        e_dn = (em < es) & (close < em) & (sm <= -thr_e) & (sf < 0)
+        # Neues-Terrain-Gate: die mittlere EMA muss über/unter ihrem eigenen
+        # Rolling-Extrem der letzten ~2 Mittel-Perioden liegen. In einer Range
+        # pendelt die EMA im selben Band (Signal aus), in echten Trends gewinnt
+        # sie laufend neues Terrain (Signal an) – verhindert, dass ruhige
+        # Mean-Reversion-Märkte als Trend hochgestuft werden.
+        import pandas as pd
+        w_g = max(int(cfg.get("ema_mid_bars") or 21) * 2, 4)
+        s_em = pd.Series(em)
+        g_hi = s_em.shift(1).rolling(w_g, min_periods=2).max().to_numpy()
+        g_lo = s_em.shift(1).rolling(w_g, min_periods=2).min().to_numpy()
+        e_up &= ~np.isfinite(g_hi) | (em >= g_hi)
+        e_dn &= ~np.isfinite(g_lo) | (em <= g_lo)
+        ema_dir = np.where(e_up, 1, np.where(e_dn, -1, 0)).astype(np.int8)
+        k_e = max(int(cfg.get("ema_persist_bars") or 1), 1)
+        if k_e > 1:
+            stable = ema_dir.copy()
+            run = 0
+            for i in range(n):
+                run = (run + 1 if i and ema_dir[i] == ema_dir[i - 1]
+                       and ema_dir[i] != 0 else 0)
+                if ema_dir[i] != 0 and run < k_e:
+                    stable[i] = 0
+            ema_dir = stable
+        m_e = (live3 == 1) & (ema_dir != 0)
+        live3[m_e] = np.where(ema_dir[m_e] > 0, 2, 0).astype(live3.dtype)
+
+    # EMA-Kreuzungen (schnell x mittel, mittel x langsam) fürs Frontend /
+    # den Report – reine Info, ohne Einfluss auf die Labels.
+    ema_crosses = []
+    if f.get("ema_fast") is not None:
+        ef = np.asarray(f["ema_fast"], dtype=float)
+        em2 = np.asarray(f["ema_mid"], dtype=float)
+        es2 = np.asarray(f["ema_slow"], dtype=float)
+        for a, b, pair in ((ef, em2, "fast_mid"), (em2, es2, "mid_slow")):
+            sgn = np.sign(a - b)
+            flips = np.where((sgn[1:] != sgn[:-1]) & (sgn[1:] != 0)
+                             & (sgn[:-1] != 0))[0] + 1
+            for i in flips:
+                ema_crosses.append({"i": int(i), "pair": pair,
+                                    "dir": int(sgn[i])})
+        ema_crosses.sort(key=lambda x: x["i"])
+
     # Kausaler Mini-Phasen-Filter: ein Label-Wechsel wird erst angezeigt,
     # wenn er live_min_show_bars Kerzen Bestand hat (die Final-Sicht löscht
     # Mini-Phasen rückwirkend – live geht das nur mit kurzem Warten).
@@ -586,6 +646,7 @@ def detect(f: Dict, cfg: Dict) -> Dict:
             "thr": thr, "need": need, "retrace": retrace,
             "since_ext": since_ext, "leg_prog": leg_prog,
             "rev_count": rev_count, "pivots": pivots,
+            "ema_dir": ema_dir, "ema_crosses": ema_crosses,
             "warm": min(warm, n), "persist": persist,
             "min_phase_days": round(mp_days, 2)}
 
@@ -752,6 +813,9 @@ def report(det: Dict, cfg: Dict, candles) -> Dict:
             "max_delay_days": round(max(delays), 2) if delays else None,
             "min_phase_days": det.get("min_phase_days"),
             "corrections": items,
+            "ema_crosses": [{"ts": _ts(candles, c["i"]), "pair": c["pair"],
+                             "dir": c["dir"]}
+                            for c in (det.get("ema_crosses") or [])[-120:]],
             "note": "Phasen beginnen am bestätigten Hoch-/Tiefpunkt (rückwirkend "
                     "korrigiert); detected_ts = wann die Umkehr live erkannt wurde."}
 

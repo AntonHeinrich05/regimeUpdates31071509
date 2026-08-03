@@ -418,3 +418,209 @@ agent_communication:
       pro Analyse, nur 1 Job gleichzeitig erlaubt - 409 beachten). Die
       Akzeptanzkriterien von iter3 (live_segments<200, drei Richtungen je
       >10% Zeitanteil, top<=70%) bitte gegen eine FRISCHE 360d-Analyse prüfen.
+
+## ===== ITERATION 7 (Umgebung: regime-lab-pro.preview.emergentagent.com) =====
+
+user_problem_statement: >
+  Regime-Lab: (1) EMA-Trendlinien (9/21/50, konfigurierbar) in die Regime-
+  Erkennung einbauen (Berechnung + kausale Live-Prediction), empirisch getestet;
+  (2) Live-Ansicht umbauen: nach dem Holdout-Strich zeigt der Chart-Hintergrund
+  die kausale Live-Erkennung in leuchtenderen Farben (statt Extra-Balken oben),
+  Vergangenheit wird nie umgeschrieben; (3) EMA-Linien im Chart einblendbar
+  (Standard aus); (4) EMA-Kreuzungen als Info im Payload.
+
+backend:
+  - task: "EMA-Konfiguration in Engine (DEFAULT_CONFIG/CONFIG_META/resolve_config: use_ema_confirm, ema_fast/mid/slow_days, ema_slope_thr, ema_persist_days, chart_ema_days)"
+    implemented: true
+    working: true
+    file: "backend/services/regime_engine.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: "NA"
+        agent: "main"
+        comment: >
+          Neue Keys mit Validierung + Bars-Umrechnung (ema_fast_bars usw.).
+          Defaults empirisch bestimmt (scripts/ema_testbed.py + ema_gate_test.py,
+          BTC+ETH 720d/1h und 2000d/1d): fast=9d, mid=21d, slow=50d,
+          slope_thr=0.22, persist=1.5d. GET /api/regime-lab/engine/defaults
+          muss die neuen Keys+Meta liefern.
+      - working: true
+        agent: "testing"
+        comment: >
+          ✅ PASSED: GET /api/regime-lab/engine/defaults liefert alle EMA-Keys in config
+          (use_ema_confirm=True, ema_fast_days=9.0, ema_mid_days=21.0, ema_slow_days=50.0,
+          ema_slope_thr=0.22, ema_persist_days=1.5, chart_ema_days=[9,21,50,200]) und meta
+          (alle Keys mit label+help vorhanden).
+  - task: "compute_matrix liefert EMA-Features (ema_fast/mid/slow + ema_slope_* in %/Tag)"
+    implemented: true
+    working: true
+    file: "backend/services/regime_engine.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: "NA"
+        agent: "main"
+        comment: "EMA-Arrays + Steigung (Fenster = 1/4 der EMA-Periode) im Feature-Dict."
+  - task: "EMA-Bestätigung in Live-Erkennung (detect: Seitwärts->Trend-Override mit Steigungs-Gate + Neues-Terrain-Gate + Persistenz; ema_crosses im Report)"
+    implemented: true
+    working: true
+    file: "backend/services/regime_reactive.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: "NA"
+        agent: "main"
+        comment: >
+          Kausaler Override NUR von Seitwärts zu Trend: EMA_mid auf richtiger
+          Seite von EMA_slow, Kurs auf richtiger Seite von EMA_mid, Steigung
+          EMA_mid >= 0.22x Tagesvola, EMA_fast-Steigung gleiches Vorzeichen,
+          EMA_mid über/unter eigenem Rolling-Extrem (2x mid-Periode, gegen
+          Range-Fehlsignale), 1.5 Tage Persistenz. Messwerte: 2000d/1d Lag
+          27.7->22.4 Tage, Trend-Hit 53.5->56.7, verpasste Segmente 1->0;
+          720d/1h Holdout-Agreement 64.5->65.9, Widersprüche runter.
+          pytest tests/test_regime_engine.py: 28 passed, 2 failed - BEIDE
+          FAILS SIND VORBESTEHEND (test_validation_passes_on_clean_series
+          [0.25-2.0-86], test_scenario_bank_all_plausible; auf unmodifiziertem
+          Code identisch rot). ema_crosses (fast_mid/mid_slow) im
+          corrections-Report je Symbol.
+      - working: true
+        agent: "testing"
+        comment: >
+          ✅ PASSED: pytest tests/test_regime_engine.py -> 28 passed, 2 failed (GENAU die 2
+          vorbestehenden: test_validation_passes_on_clean_series[0.25-2.0-86],
+          test_scenario_bank_all_plausible). KEINE neuen Fehler. Bestehende Analyse ra_638c05ff:
+          corrections.ema_crosses ist Liste mit 6 Einträgen (ts/pair/dir, pair in [fast_mid,
+          mid_slow], dir in [-1,1]).
+  - task: "chart_emas in Analyse-Dokument (regime_lab._ema_payload, gleiche Abtastung wie chart)"
+    implemented: true
+    working: true
+    file: "backend/services/regime_lab.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: "NA"
+        agent: "main"
+        comment: >
+          doc.chart_emas[sym] = {"9": [[ts,val],...], "21": ..., "50": ...};
+          Perioden aus engine_config.chart_ema_days (Default 9/21/50/200);
+          zu lange Perioden für den Zeitraum werden übersprungen. E2E geprüft
+          (ra_638c05ff: 120d/1h BTC, train 75%): chart_emas 9/21/50 je 1441
+          Punkte, live_agreement vorhanden, 6 ema_crosses, Config enthält
+          alle EMA-Keys.
+      - working: true
+        agent: "testing"
+        comment: >
+          ✅ PASSED: Bestehende Analyse ra_638c05ff: chart_emas.BTCUSDT hat Keys ['9','21','50']
+          (je 1441 Punkte, ts aufsteigend, gleiche Zeitspanne wie chart; 200-Tage-EMA fehlt
+          korrekt, da 120 Tage zu kurz). combined.per_symbol.BTCUSDT: segments (7), live_segments
+          (40), live_agreement (direction_pct=62.4, holdout_direction_pct=44.1, trend_hit_pct=79.4).
+          combined.model.config enthält alle EMA-Keys. Neue Analyse mit Override (job_id
+          f1bafa1f558f, analysis_id ra_d2e97b79): model.config.use_ema_confirm=False,
+          ema_fast_days=12.0, ema_mid_days=30.0, ema_slow_days=80.0; chart_emas.BTCUSDT hat
+          Keys ['12','30','80'].
+  - task: "start-dev.sh Zombie-Fix (uvicorn überlebte Restarts in eigener Prozessgruppe)"
+    implemented: true
+    working: true
+    file: "start-dev.sh"
+    stuck_count: 0
+    priority: "medium"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "main"
+        comment: "set -m entfernt + pkill vor Start; ohne den Fix lief nach Restarts alter Code weiter (address already in use)."
+
+frontend:
+  - task: "RegimeChart: Live-Prediction nach Holdout im Hintergrund (leuchtende Farben), EMA-Linien einblendbar, Live-Band optional"
+    implemented: true
+    working: true
+    file: "frontend/src/components/RegimeChart.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "main"
+        comment: >
+          Vor train_end_ts: Final-Segmente (gedeckt), danach Live-Segmente
+          mit 2.4x Deckkraft (max 0.62) als Hintergrund; oranger Strich heißt
+          jetzt 'Live-Prediction ->'; Tooltip zeigt 'LIVE (ohne Lookahead)';
+          EMA-Toggle-Chips (data-testid regime-ema-toggle-<periode>, Standard
+          aus); Live-Band oben nur noch optional (liveBand-Prop). Screenshot
+          verifiziert (120d-Analyse, EMAs an/aus, leuchtender Holdout-Bereich).
+  - task: "RegimeLab: emas/liveSegments/liveBand-Props + Checkbox-Text; RegimeEngineSettings: use_ema_confirm Bool + chart_ema_days Liste"
+    implemented: true
+    working: true
+    file: "frontend/src/components/RegimeLab.js, frontend/src/components/RegimeEngineSettings.js"
+    stuck_count: 0
+    priority: "medium"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "main"
+        comment: "liveSegments werden immer übergeben; Checkbox steuert nur noch das Zusatz-Band; Settings rendern die neuen EMA-Felder (Bool/Liste/Zahlen) aus dem Backend-Meta."
+
+metadata:
+  created_by: "main_agent"
+  version: "7.0"
+  test_sequence: 2
+  run_ui: false
+
+test_plan:
+  current_focus: []
+  stuck_tasks: []
+  test_all: false
+  test_priority: "high_first"
+
+agent_communication:
+  - agent: "main"
+    message: >
+      Iteration 7 implementiert (EMA-Regime-Erkennung + Live-Prediction-Ansicht).
+      Login Admin/admin, Backend lokal :8001, Frontend :3000 (CRA-Proxy /api).
+      Backend-Neustart: sudo supervisorctl restart nextjs (uvicorn OHNE reload;
+      start-dev.sh killt jetzt Alt-Prozesse). Frische Analyse ra_638c05ff
+      (BTC, 120d, 1h, 3 Regime, train 75%) liegt vor. Bitte testen:
+      (1) GET /api/regime-lab/engine/defaults enthält die neuen EMA-Keys in
+      config UND meta; (2) POST /api/regime-lab/analyze (kleiner Lauf, z.B.
+      BTCUSDT 120d 1h train_pct 75, regime_mode 3) -> Job done -> GET
+      /api/regime-lab/<aid>: chart_emas je Symbol nicht leer (Punkte [ts,val]
+      aufsteigend, gleiche Spannweite wie chart), per_symbol live_segments +
+      live_agreement (direction_pct/holdout_direction_pct/trend_hit_pct)
+      vorhanden, corrections.ema_crosses Liste mit ts/pair/dir; (3) Engine-
+      Override in engine_config (use_ema_confirm false, andere ema_*-Werte)
+      landet in model.config; (4) Regression: pytest
+      tests/test_regime_engine.py -> es dürfen NUR die 2 vorbestehenden Tests
+      rot sein (test_validation_passes_on_clean_series[0.25-2.0-86],
+      test_scenario_bank_all_plausible). Bitte NICHT versuchen, diese beiden
+      zu fixen. Analysen laufen je nach Cache 1-5 min; nur 1 Job gleichzeitig
+      (409 beachten). Bitte keine 2000d-Analysen starten (Datendownload zu groß).
+  - agent: "testing"
+    message: >
+      Backend-Tests abgeschlossen (Iteration 7). Alle 4 Backend-Tasks erfolgreich getestet:
+      1) GET /api/regime-lab/engine/defaults: Alle EMA-Keys in config (use_ema_confirm=True,
+         ema_fast_days=9.0, ema_mid_days=21.0, ema_slow_days=50.0, ema_slope_thr=0.22,
+         ema_persist_days=1.5, chart_ema_days=[9,21,50,200]) und meta (mit label+help) vorhanden.
+      2) GET /api/regime-lab/ra_638c05ff: chart_emas.BTCUSDT hat Keys ['9','21','50'] (je 1441
+         Punkte, ts aufsteigend, gleiche Zeitspanne wie chart; 200-Tage-EMA fehlt korrekt, da
+         120 Tage zu kurz). combined.per_symbol.BTCUSDT: segments (7 Einträge), live_segments
+         (40 Einträge), live_agreement (direction_pct=62.4, holdout_direction_pct=44.1,
+         trend_hit_pct=79.4), corrections.ema_crosses (6 Einträge mit ts/pair/dir, pair in
+         [fast_mid, mid_slow], dir in [-1,1]). combined.model.config enthält alle EMA-Keys.
+      3) POST /api/regime-lab/analyze mit engine_config override: Job erfolgreich (job_id
+         f1bafa1f558f, analysis_id ra_d2e97b79, Laufzeit 5s). model.config enthält Override-
+         Werte (use_ema_confirm=False, ema_fast_days=12.0, ema_mid_days=30.0, ema_slow_days=80.0).
+         chart_emas.BTCUSDT hat Keys ['12','30','80'].
+      4) Regression: pytest tests/test_regime_engine.py -> 28 passed, 2 failed (GENAU die 2
+         vorbestehenden: test_validation_passes_on_clean_series[0.25-2.0-86],
+         test_scenario_bank_all_plausible). KEINE neuen Fehler.
+      Test-Datei: /app/backend_test.py (4/4 tests passed).
+      KEINE kritischen Fehler gefunden. Backend vollständig funktionsfähig.
+      
+      Backend läuft extern auf https://regime-lab-pro.preview.emergentagent.com/api (FastAPI
+      auf Port 8001, CRA-Proxy). Admin-Login: Admin/admin. WICHTIG: Nur 1 Regime-Lab-Job
+      gleichzeitig erlaubt (409 Conflict). Die 2 vorbestehenden pytest-Fails NICHT debuggen.

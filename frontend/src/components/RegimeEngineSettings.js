@@ -5,7 +5,8 @@ import { authHeaders } from '../auth';
 const API_URL = process.env.REACT_APP_BACKEND_URL;
 
 const BOOL_KEYS = ['require_adx', 'require_efficiency', 'require_range_break',
-  'strong_bypass_range', 'use_variance_ratio', 'auto_adapt'];
+  'strong_bypass_range', 'use_variance_ratio', 'auto_adapt', 'mtf_confirm',
+  'use_volume_confirm', 'use_ema_confirm'];
 
 const MODE_LABELS = {
   3: '3 Regime · Aufwärts / Seitwärts / Abwärts',
@@ -103,15 +104,18 @@ export default function RegimeEngineSettings({ engine, setEngine, config, setCon
         </label>
       );
     }
-    if (m.key === 'horizons_days') {
+    if (m.key === 'horizons_days' || m.key === 'chart_ema_days') {
+      const ph = m.key === 'horizons_days'
+        ? (adapted ? 'automatisch aus Zeitraum' : '5, 10, 20, 50, 100')
+        : '9, 21, 50, 200';
       return (
         <label className="opt-field" key={m.key} title={m.help} style={{ minWidth: 190 }}>
-          {m.label}{adapted && !userSet(m.key) ? ' (auto)' : ''}
+          {m.label}{m.key === 'horizons_days' && adapted && !userSet(m.key) ? ' (auto)' : ''}
           <input value={(v || []).join(', ')}
-            onChange={e => set('horizons_days', e.target.value.split(',')
+            onChange={e => set(m.key, e.target.value.split(',')
               .map(x => parseFloat(x.trim())).filter(x => !isNaN(x) && x > 0))}
-            placeholder={adapted ? 'automatisch aus Zeitraum' : '5, 10, 20, 50, 100'}
-            data-testid="engine-cfg-horizons_days" style={{ width: 150 }} />
+            placeholder={ph}
+            data-testid={`engine-cfg-${m.key}`} style={{ width: 150 }} />
         </label>
       );
     }
