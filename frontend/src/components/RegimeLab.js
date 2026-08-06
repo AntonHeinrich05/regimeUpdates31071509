@@ -837,7 +837,7 @@ export default function RegimeLab({ onClose }) {
             </label>
             <label className="opt-field">Zeitraum
               <select value={days} onChange={e => setDays(parseInt(e.target.value))} data-testid="regime-days">
-                {DAY_OPTIONS.map(d => <option key={d} value={d}>{d} Tage</option>)}
+                {DAY_OPTIONS.map(d => <option key={d} value={d}>{`${d} Tage`}</option>)}
               </select>
             </label>
             <label className="opt-field" title="Kombiniert = ein Modell über alle Coins · Je Coin = eigenes Modell pro Coin · Beides = beide Varianten zum Vergleichen">

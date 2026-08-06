@@ -43,7 +43,7 @@ function LiveRegime() {
           {TFS.map(t => <option key={t} value={t}>{t}</option>)}
         </select>
         <select value={days} onChange={e => setDays(parseInt(e.target.value))} data-testid="live-regime-days">
-          {[30, 60, 90, 180, 365].map(d => <option key={d} value={d}>{d} Tage</option>)}
+          {[30, 60, 90, 180, 365].map(d => <option key={d} value={d}>{`${d} Tage`}</option>)}
         </select>
         <button className="opt-chip" onClick={run} disabled={loading} data-testid="live-regime-run">
           <ArrowsClockwise size={12} /> {loading ? 'Analysiere...' : 'Marktphase bestimmen'}
@@ -217,7 +217,7 @@ export default function DynamicPanel() {
           <div className="opt-small" style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 6 }}>
             Analyse-Zeitraum für die Regime-Bestimmung:
             <select value={refreshDays} onChange={e => setRefreshDays(parseInt(e.target.value))} data-testid="dyn-refresh-days">
-              {[10, 20, 30, 60, 90].map(d => <option key={d} value={d}>{d} Tage</option>)}
+              {[10, 20, 30, 60, 90].map(d => <option key={d} value={d}>{`${d} Tage`}</option>)}
             </select>
           </div>
           {list === null && <div className="opt-small">Lade...</div>}

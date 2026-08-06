@@ -47,3 +47,20 @@ Gewünschte Verbesserungen (User):
 3. Walk-Forward-Backtest dynamischer Strategien mit LIVE-Labels (ohne Lookahead)
 4. Übergangsschutz, 5. Paper/Live, 6. KI erst danach
 
+## Etappe "Regime-Fundament" (06.06.2026, Iteration 4) ✅
+- BUG FIX Local Worker: /app/local_worker/ (worker.py 1.8.0, requirements.txt, README.md) neu erstellt – Download-Paket vollständig, Worker verbindet sich und rechnet Jobs (Backtest/Optimizer/Regime-Lab/Daten) lokal, e2e verifiziert
+- Übergangsschutz dynamischer Strategien: transition_protection_enabled / transition_mode (block_new Default = neue Trades gesperrt, offene laufen mit Stops weiter; close_open = zusätzlich schließen) / transition_lock_days (0-30); Enforcement in trade_guard via db.dynamic_transition_locks; UI in DynamicPanel
+- Live-Glättung: ema_regime_persist_days (Live-Stabilität/Bestätigungszeit) jetzt bis 30 Tage
+- EMA-Perioden-Vergleich: POST /api/regime-lab/ema-compare + Tabelle im Regime Lab (Live=Final gesamt/Holdout/Trend, Ø Phasendauern, Wechsel, Verstöße, ★ beste Periode)
+- Engine-Einstellungen nach Erkennungs-Prinzip gruppiert (CONFIG_GROUPS, meta.group/detectors); nicht genutzte Gruppen im UI gedimmt
+- Hydration-Warnung (<option>-Kinder) in RegimeLab/DynamicPanel behoben
+- Regime-Strategie-Suche je Phase (/optimize) nutzt bereits die Final-Labels der Analyse (auch EMA-Detektor) – verifiziert
+- Tests: 14/14 backend + Frontend (test_reports/iteration_4.json, tests/test_iter4_regime_fundament.py)
+
+## Backlog (vom User, nächste Etappen)
+- P1 Indikator-Paket: Market Structure (HH/HL/LH/LL), Liquiditätszonen/Liquidity Grab, Trendkanäle, Support/Resistance, EMA 200, Range-Trading, institutionelle Liquidität; Indikator-Gruppierung für Strategie-Suche/Discovery; editierbare Basis-Strategie "Tim Flossbach"
+- P1 FOMC: fest eingepflegte Terminliste 2024–2026 (User-Entscheid), als Ereignis-Filter/Indikator
+- P2 Strategie-Suche-Vergleich: mit Lookahead (Final-Labels) vs. ohne (Live-Labels) gegenüberstellen; Suche direkt auf Live-Labels
+- P2 Regime-Richtung nutzen: bei steigend eher Longs, bei fallend eher Shorts (Richtungs-Bias in Strategie-Suche/Autotrade)
+- Ziel: extrem gut an Regime angepasste Strategien finden, echte Trader-Muster simulieren
+
