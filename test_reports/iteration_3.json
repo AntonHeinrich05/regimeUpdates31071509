@@ -1,0 +1,38 @@
+{
+  "summary": "Merge-Verification (Dean base + Anton EMA regime detector) — PASS. Backend 25/25 pytest passed (28.57s): /api/health, /api/auth/login (JWT), /api/auth/verify, /api/regime-lab/engine/defaults exposes all EMA config keys (detector, ema_regime_days=14, ema_regime_thr=0.18, ema_regime_smooth_days=1.0, ema_regime_persist_days=1.0) with meta entries + detector help text mentioning 'ema'. End-to-end EMA analyze (BTCUSDT, 1h, 90d, ema_regime_days=9) produced final segments (centered slope), live_segments (causal slope), live_agreement and corrections.pivots=0 (per EMA design). Regression: detector=reactive still produces pivots>0. Dean's routers smoke: 18 endpoints (autotrade/strategies/ai_lab/ai_chat/dynamic/regime-lab) all <500. Frontend: main dashboard renders (Scanner, chart with EMA overlays, signal cards, live BTC candles), Regime-Lab dialog opens via Flask tools menu, RegimeEngineSettings expands, engine-cfg-detector select has options ['reactive','ema','regression'], engine-cfg-ema_regime_days input defaults to 14 and accepts 9. Only 1 console warning (pre-existing hydration <span>option nesting — flagged in iteration_2, not merge-related). AI-provider-gated features (Gemini/Groq/OpenRouter) not exercised per brief (keys not configured, endpoints returned graceful non-500).",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Regime-Lab / RegimeEngineSettings", "issues": ["Console hydration warning: '<span> cannot be a child of <option>' (option label wrapped in span by dev tooling). Pre-existing from iteration_2, not caused by the EMA merge. Cosmetic only, no functional impact."]}
+    ]
+  },
+  "ai_feature_verdicts": [
+    "regime-lab EMA detector (deterministic Python, not LLM) - pass - evidence: /api/regime-lab/engine/defaults ema_regime_days=14 ema_regime_thr=0.18 smooth=1.0 persist=1.0; /api/regime-lab/analyze detector=ema BTCUSDT 90d job done in <60s, segments+live_segments+live_agreement present, corrections.pivots=0 - skill: none (deterministic)",
+    "AI Strategy Lab / AI Trader / AI ML Lab (LLM-backed) - not-in-scope-this-iteration - reason: brief states 'AI provider keys (Gemini/Groq/OpenRouter) are NOT configured - graceful errors acceptable, only 500 crashes are bugs'. All /api/ai/* GET endpoints returned <500 (smoke test only)."
+  ],
+  "test_report_links": [
+    "/app/backend/tests/test_merge_ema_regime.py",
+    "/app/test_reports/pytest/iter3_merge.xml"
+  ],
+  "action_items": [
+    "(Optional / non-blocking) Fix pre-existing hydration warning '<span> cannot be a child of <option>' in RegimeLab.js DAY_OPTIONS rendering."
+  ],
+  "critical_code_review_comments": [
+    "EMA detector merge is clean: DEFAULT_CONFIG (regime_engine.py L108-128) adds ema_regime_days/thr/smooth_days/persist_days without touching reactive defaults; detector switch is opt-in via engine_config.detector='ema'.",
+    "_strength_axis in regime_reactive.py L811-859 correctly passes 'causal' flag so LIVE view uses only past bars (Anti-Lookahead) while FINAL view uses centered slope — matches Anton's spec.",
+    "RegimeEngineSettings.js L134-146 detector select renders all 3 options (reactive/ema/regression) with correct data-testid='engine-cfg-detector'; EMA-specific fields render only when detector=ema via meta-driven layout — good defensive rendering.",
+    "Dean's routers (autotrade, strategies, ai_lab, ai_chat, dynamic) unchanged and respond healthy."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_merge_ema_regime.py (NEW, 25 tests: auth/health, engine-defaults EMA config, EMA e2e analyze, reactive regression, 18 Dean smoke endpoints)"
+  ],
+  "success_rate": {"backend": "100% (25/25)", "frontend": "100% (dashboard + Regime-Lab EMA UI)"},
+  "test_credentials": "Admin / admin (from /app/memory/test_credentials.md)",
+  "seed_data_creation": "2 transient regime analyses created in Mongo during EMA e2e + reactive regression tests. They persist in db.regime_analyses (visible in /api/regime-lab/list as 'Regime-Analyse 1h · 90d'). Safe to leave — no cleanup required.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Merge is verified green. Test file /app/backend/tests/test_merge_ema_regime.py is a good regression suite (28s runtime). Auth: Admin/admin. Anton's EMA detector fully wired end-to-end (backend service + engine defaults + frontend RegimeEngineSettings). AI-LLM features intentionally not exercised because provider keys are absent — brief said graceful errors OK, and all AI GET endpoints returned <500. Only cosmetic hydration warning pre-exists.",
+  "rca_of_the_issue": "N/A — merge verification, no bugs found."
+}

@@ -1,0 +1,37 @@
+{
+  "summary": "Iter2 (Bugfixes Live-SL/TP + Supervisor-Kaskade) getestet. Backend-Unit-Regression grün (21/21: test_live_levels_and_cascade.py 11/11 + test_live_close_fix.py 10/10). API-Tests grün (11/11: Supervisor settings roundtrip inkl. auto_switch=true persistiert und wieder auf false gesetzt; /api/ai/roles enthält fallback2-Felder; Autotrade-Action Validierung: partial_close value=150 -> 400, unbekannte ID -> 404, ohne Token -> 401/403, Trades-List 200). E2E mit geseedetem Paper-Trade (BTCUSDT LONG, mode=paper): partial_close 30%, adjust_sl, adjust_tp, partial_close 99% – alle 200. Frontend (Playwright, Admin-Login): AITradingPanel geöffnet via edit-strategy-params-btn, KI-Team-Tab aktiviert, ai-supervisor-panel sichtbar, exakter Toggle-Text 'bei „schwach\" auf Fallback 1 → 2 umschalten' bestätigt, Toggle schaltet fehlerfrei OFF->ON->OFF (is_checked False->True->False). auto_switch am Ende wieder OFF (via API verifiziert).",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "AITradingPanel (Ansicht KI-Team, KI-Rollen-Zeilen)", "issues": ["React-Hydration-Warnung im Console: 'In HTML, <div> cannot be a child of <span>' im QueryClientProvider-Subtree (option-Element als span-Child). Kein funktionaler Schaden, sollte aber vom Dev bereinigt werden."]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_live_levels_and_cascade.py",
+    "/app/backend/tests/test_live_close_fix.py",
+    "/app/backend/tests/test_iter2_supervisor_autotrade.py",
+    "/app/test_reports/pytest/iter2_live_levels.xml",
+    "/app/test_reports/pytest/iter2_api.xml"
+  ],
+  "action_items": [
+    "Optional: Hydration-Warnung (span > div) im KI-Team/Rollen-Rendering beheben (kein Blocker).",
+    "Hinweis für Zukunft: /api/autotrade/trade/{id}/action akzeptiert nur partial_close|adjust_sl|adjust_tp mit value 1-99 %. Ein voll-schließendes 'close' existiert nicht als eigene action; Full-Close wird über partial_close=99 approximiert."
+  ],
+  "critical_code_review_comments": [
+    "services/bitunix_trade.py sync_live_levels stornniert nun via _cancel_position_tpsl vorhandene TP/SL-Orders vor Neuplatzierung und cappt Mengen auf reale Position; close_live_position cappt Menge und behandelt live_qty=0 als bereits geschlossen. Retry-Pfad ohne qty vorhanden. Verifiziert durch 21 Unit-Tests mit FakeClient (live-Pfad nicht gegen echte Bitunix getestet – bewusst).",
+    "services/ai_supervisor._auto_switch Kaskade FB1 -> FB2 -> suggested_model überspringt korrekt Modelle die dem aktuellen Rollen-Modell entsprechen (Unit-getestet).",
+    "supervisor auto_switch Settings-API idempotent und Admin-geschützt."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iter2_supervisor_autotrade.py (neu, 11 Tests)"
+  ],
+  "success_rate": {"backend": "100% (32/32: 21 Unit + 11 API)", "frontend": "100% (Panel + Toggle-Text + Roundtrip)"},
+  "seed_data_creation": "Ein Paper-Trade Doc TEST_paper_<uuid> in Mongo (crypto_scanner.auto_trades, mode=paper, BTCUSDT LONG, qty=0.01, sl/tp gesetzt). Wird per Fixture-Teardown wieder gelöscht (delete_one auf id).",
+  "should_call_test_agent_after_fix": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Alle Iter2-Fixes grün. Kein Regression-Break. auto_switch nach Tests explizit auf false zurückgesetzt (API-verifiziert). Live-Bitunix-Pfad wurde ausschließlich per FakeClient-Unit-Tests abgedeckt – KEINE echten Bitunix-Live-Orders wurden ausgelöst (Autotrade-Modus paper, so belassen). Hydration-Warnung im KI-Team-Panel als kleiner Cleanup-Task offen.",
+  "rca_of_the_issue": "Nicht anwendbar – keine offenen Bugs. Ursprüngliche Bugs waren: (a) close/adjust nutzten lokale qty_remaining ohne Cap auf reale Börsen-Menge, (b) TP/SL wurden ohne Cancel der alten Orders neu platziert -> Stapelung + Mengen-Summe > Position. Fix durch Menge-Cap auf _live_position_qty + _cancel_position_tpsl vor Replace + Retry ohne qty. Kaskade-Fix: _auto_switch wählt jetzt das erste unterschiedliche Fallback-Modell aus FB1/FB2/suggested_model.",
+  "test_credentials": "Admin/Dean06Greif!/Admin (aus /app/memory/test_credentials.md)"
+}
