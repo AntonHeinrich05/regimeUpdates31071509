@@ -26,7 +26,7 @@ input, select { font-family: 'Manrope', sans-serif; }
 .sb-rule-label.long { color: #00FF66; }
 .sb-rule-label.short { color: #FF3366; }
 .sb-rules { display: flex; flex-direction: column; gap: 8px; }
-.sb-rule { display: flex; gap: 6px; align-items: center; }
+.sb-rule { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .sb-rule select, .sb-rule input { background: #0A0A0A; border: 1px solid #2A2D3A; border-radius: 7px; padding: 7px 8px; color: #fff; font-size: 12px; flex: 1; min-width: 0; }
 .sb-rule input { max-width: 90px; }
 .sb-rule-del { background: #FF336618; border: 1px solid #FF336640; color: #FF3366; border-radius: 7px; padding: 6px 8px; cursor: pointer; }

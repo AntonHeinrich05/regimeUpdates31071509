@@ -1,0 +1,28 @@
+{
+  "summary": "Focused StrategyBuilder retest completed in one browser session. All 3 requested checks passed: stored rule labels render, a no-op save succeeds without replacing labels, and GET /api/strategies confirms a lossless Tim Flossbach definition (timeframe 1h, seeded true, exactly 4 sparse indicators, all 8 labels unchanged).",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [],
+  "action_items": [],
+  "critical_code_review_comments": [],
+  "updated_files": [
+    "/app/test_reports/iteration_7.json"
+  ],
+  "success_rate": {
+    "backend": "Not tested (frontend-only request)",
+    "frontend": "100% (3/3 requested checks)"
+  },
+  "seed_data_creation": "None. Per request, no strategies were created/deleted and no backtests were run; only an unchanged Tim Flossbach definition was saved.",
+  "should_call_test_agent_after_fix": false,
+  "should_main_agent_self_test": false,
+  "test_credentials": "Admin credentials were read from /app/memory/test_credentials.md and authenticated successfully via POST /api/auth/login.",
+  "context_for_next_testing_agent": "The prior iteration_6 StrategyBuilder defects are verified fixed on the public URL. UI selectors rule-label-long-0 and rule-label-short-0 displayed the exact original labels. After clicking create-strategy-btn with no edits, the public strategies API returned timeframe='1h', seeded=true, indicators exactly {ema200_period:200, swing_lookback:10, struct_pivot_wing:3, bos_window:10}, and the original ordered 4 LONG plus 4 SHORT labels.",
+  "rca_of_the_issue": "The implemented fix preserves the source definition in baseDefinition, retains labels during deserialization/serialization, and saves only original or non-default indicator fields. This prevents the previously reproduced metadata loss, label regeneration, timeframe fallback, and indicator expansion."
+}

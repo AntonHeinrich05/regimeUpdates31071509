@@ -28,6 +28,7 @@ const StrategyBuilder = ({ strategies, enabledIds, onClose, onChanged }) => {
   const [enabled, setEnabled] = useState(enabledIds);
   const importFileRef = React.useRef(null);
   const [editingId, setEditingId] = useState(null);
+  const [baseDefinition, setBaseDefinition] = useState({});
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [periods, setPeriods] = useState({});
@@ -103,6 +104,9 @@ const StrategyBuilder = ({ strategies, enabledIds, onClose, onChanged }) => {
   const updRule = (list, setList, i, field, val) => {
     const copy = [...list];
     copy[i] = { ...copy[i], [field]: val };
+    // Regel inhaltlich geändert -> gespeichertes Beschreibungs-Label verwerfen,
+    // damit es beim Speichern zur neuen Regel passend neu erzeugt wird.
+    if (['indicator', 'op', 'value', 'valueType'].includes(field)) copy[i].label = '';
     setList(copy);
   };
 
@@ -115,11 +119,11 @@ const StrategyBuilder = ({ strategies, enabledIds, onClose, onChanged }) => {
 
   const deserializeRules = (list) => (list || []).map(r => {
     const isInd = typeof r.value === 'string' && (options.indicators || []).includes(r.value);
-    return { indicator: r.indicator, op: r.op, valueType: isInd ? 'indicator' : 'number', value: r.value, label: '' };
+    return { indicator: r.indicator, op: r.op, valueType: isInd ? 'indicator' : 'number', value: r.value, label: r.label || '' };
   });
 
   const resetForm = () => {
-    setEditingId(null); setName(''); setDescription('');
+    setEditingId(null); setBaseDefinition({}); setName(''); setDescription('');
     setPeriods(defaultPeriods(options));
     setLongRules([emptyRule()]); setShortRules([{ ...emptyRule(), op: '>', value: 70 }]);
     setSlMode('structure'); setSlPercent(1.5); setSlTicks(4); setCrv(2);
@@ -129,6 +133,7 @@ const StrategyBuilder = ({ strategies, enabledIds, onClose, onChanged }) => {
     if (!isAdmin()) { toast.error('Admin-Login erforderlich'); return; }
     const d = s.definition || {};
     setEditingId(s.id);
+    setBaseDefinition(d);
     setName(s.name || '');
     setDescription(s.description || '');
     setPeriods({ ...defaultPeriods(options), ...(d.indicators || {}) });
@@ -147,14 +152,26 @@ const StrategyBuilder = ({ strategies, enabledIds, onClose, onChanged }) => {
     if (!isAdmin()) { toast.error('Admin-Login erforderlich'); return; }
     if (!name.trim()) { toast.error('Name fehlt'); return; }
     if (!longRules.length && !shortRules.length) { toast.error('Mind. eine Regel'); return; }
+    // Nur Perioden speichern, die vom Default abweichen ODER schon in der
+    // Original-Definition standen – hält die Definition schlank & verlustfrei.
+    const defaults = defaultPeriods(options);
+    const origInd = baseDefinition.indicators || {};
+    const indicators = {};
+    Object.entries(periods).forEach(([k, v]) => {
+      if (k in origInd || v !== defaults[k]) indicators[k] = v;
+    });
+    // Verlustfreies Speichern: Original-Definition (timeframe, seeded, ...)
+    // bleibt erhalten, nur die im Builder editierbaren Felder werden ersetzt.
     const def = {
+      ...baseDefinition,
       name, description,
-      indicators: { ...periods },
+      indicators,
       long_rules: serializeRules(longRules),
       short_rules: serializeRules(shortRules),
-      sl_mode: slMode, sl_percent: slPercent, sl_ticks: slTicks, structure_lookback: 10, crv_target: crv,
+      sl_mode: slMode, sl_percent: slPercent, sl_ticks: slTicks,
+      structure_lookback: baseDefinition.structure_lookback ?? 10, crv_target: crv,
     };
-    if (editingId) def.id = editingId;
+    if (editingId) def.id = editingId; else delete def.id;
     const res = await fetch(`${API_URL}/api/strategies/custom`, {
       method: 'POST', headers: jsonHeaders(), body: JSON.stringify(def),
     });
@@ -278,6 +295,10 @@ const StrategyBuilder = ({ strategies, enabledIds, onClose, onChanged }) => {
             <input type="number" value={r.value} onChange={e => updRule(list, setList, i, 'value', e.target.value)} />
           )}
           <button className="sb-rule-del" onClick={() => setList(list.filter((_, x) => x !== i))}><Trash size={14} /></button>
+          {r.label ? (
+            <div style={{ flexBasis: '100%', fontSize: 11, opacity: 0.65, paddingLeft: 2 }}
+              data-testid={`rule-label-${color}-${i}`}>„{r.label}"</div>
+          ) : null}
         </div>
       ))}
       <button className="sb-add-rule" style={{ color }} onClick={() => setList([...list, color === 'long' ? emptyRule() : { ...emptyRule(), op: '>', value: 70 }])} data-testid={`add-rule-${color}`}>
