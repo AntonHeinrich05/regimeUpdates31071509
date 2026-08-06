@@ -201,6 +201,41 @@ def build_candidates(allowed: List[str] = None) -> List[Dict]:
         add("atr_pct", f"ATR > {t}% vom Preis",
             {"indicator": "atr_pct", "op": ">", "value": t},
             {"indicator": "atr_pct", "op": ">", "value": t})
+    # --- Etappe 5: Struktur / Liquidität / Trendkanal / Range / Events ---
+    add("market_structure", "Markt-Struktur (HH/HL vs. LH/LL)",
+        {"indicator": "market_structure", "op": ">=", "value": 1},
+        {"indicator": "market_structure", "op": "<=", "value": -1})
+    add("bos_up", "Struktur-Bruch (BOS)",
+        {"indicator": "bos_up", "op": ">=", "value": 1},
+        {"indicator": "bos_dn", "op": ">=", "value": 1})
+    for t in (1.0, 2.0):
+        add("dist_support_pct", f"Nahe Support/Widerstand (< {t}%)",
+            {"indicator": "dist_support_pct", "op": "<", "value": t},
+            {"indicator": "dist_resistance_pct", "op": "<", "value": t})
+    add("dist_ema200_pct", "Trend: Preis vs. EMA 200",
+        {"indicator": "dist_ema200_pct", "op": ">", "value": 0},
+        {"indicator": "dist_ema200_pct", "op": "<", "value": 0})
+    for t in (15, 25):
+        add("channel_pos", f"Trendkanal-Reversion ({t}/{100 - t})",
+            {"indicator": "channel_pos", "op": "<", "value": t},
+            {"indicator": "channel_pos", "op": ">", "value": 100 - t})
+    add("channel_slope_pct", "Trendkanal-Richtung",
+        {"indicator": "channel_slope_pct", "op": ">", "value": 0},
+        {"indicator": "channel_slope_pct", "op": "<", "value": 0})
+    for t in (20, 30):
+        add("range_pos", f"Range-Trading ({t}/{100 - t})",
+            {"indicator": "range_pos", "op": "<", "value": t},
+            {"indicator": "range_pos", "op": ">", "value": 100 - t})
+    add("liq_sweep_low", "Liquidity Grab (Sweep + Rückkehr)",
+        {"indicator": "liq_sweep_low", "op": ">=", "value": 1},
+        {"indicator": "liq_sweep_high", "op": ">=", "value": 1})
+    for t in (0.5, 1.0):
+        add("eq_low_dist_pct", f"Nahe Equal Lows/Highs (< {t}%)",
+            {"indicator": "eq_low_dist_pct", "op": "<", "value": t},
+            {"indicator": "eq_high_dist_pct", "op": "<", "value": t})
+    add("days_to_fomc", "FOMC-Filter (kein Einstieg am Meeting-Tag)",
+        {"indicator": "fomc_today", "op": "<=", "value": 0},
+        {"indicator": "fomc_today", "op": "<=", "value": 0})
     return C
 
 

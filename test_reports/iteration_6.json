@@ -1,0 +1,64 @@
+{
+  "summary": "Etappe 5 tested across indicator math, Etappen 1-3 regression, public APIs, a real 180-day BTCUSDT backtest, Strategy Builder, Regime Lab, and Backtester UI. Backend passed 48/48 tests; the real Tim Flossbach run completed with 55 trades and concurrent-run exclusion returned 409. Frontend discovery/regime chips and threshold persistence work, but Strategy Builder does not faithfully round-trip the strategy definition: labels are hidden/overwritten and a no-op save changes timeframe from 1h to 1m.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {
+        "component": "StrategyBuilder rule editor",
+        "issue": "The 4 LONG and 4 SHORT rows render, but their stored descriptive German labels (for example 'Preis über EMA 200 (Aufwärtstrend)') are not displayed anywhere; only generated indicator/operator/value controls are shown.",
+        "selector": "[data-testid^='rule-row-long-'], [data-testid^='rule-row-short-']",
+        "priority": "MEDIUM"
+      }
+    ],
+    "integration_issues": [
+      {
+        "flow": "Edit/save Tim Flossbach strategy",
+        "issue": "A no-op Strategy Builder save reconstructs only a subset of the definition and changes timeframe from 1h to 1m, drops seeded=true, and expands the indicator config from 4 explicit fields to all 24 defaults. This silently changes the strategy's execution timeframe.",
+        "affected_selectors": ["[data-testid='edit-strategy-tim_flossbach']", "[data-testid='create-strategy-btn']"]
+      },
+      {
+        "flow": "Edit/save Tim Flossbach strategy labels",
+        "issue": "Saving one threshold overwrites all 8 stored custom rule labels with auto-generated labels. The edited threshold itself persisted after reopen, but descriptive strategy semantics were lost. The exact original definition was restored during cleanup.",
+        "affected_selectors": ["[data-testid='rule-row-long-0'] input[type='number']", "[data-testid='create-strategy-btn']"]
+      }
+    ],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_etappe5_indicators.py",
+    "/app/backend/tests/test_etappe5_api_e2e.py",
+    "/app/backend/tests/test_etappe1_kombi.py",
+    "/app/backend/tests/test_etappe2_transitions.py",
+    "/app/backend/tests/test_etappe3_direction_bias.py",
+    "/app/test_reports/pytest/iteration_6_etappe5.xml",
+    "/app/test_reports/pytest/iteration_6_regression.xml",
+    "/app/test_reports/pytest/iteration_6_etappe5_api_e2e.xml"
+  ],
+  "action_items": [
+    "Make StrategyBuilder edit/save lossless: preserve the original definition's timeframe and unedited metadata/fields rather than rebuilding a partial object.",
+    "Keep r.label in deserializeRules and serialize it unchanged unless the user explicitly edits it; render the descriptive label in each rule row.",
+    "Retest a no-op save and a one-value edit: timeframe must remain 1h, all 8 labels must remain exact, and only the intended value may change."
+  ],
+  "critical_code_review_comments": [
+    "StrategyBuilder.save creates a new partial def without timeframe or unknown metadata, while the backend defaults missing timeframe to 1m. This directly causes the reproduced 1h→1m corruption.",
+    "StrategyBuilder.deserializeRules sets label to an empty string for every persisted rule. serializeRules then regenerates labels on every save, causing the reproduced loss of all custom labels.",
+    "The edit form initializes every period field with defaults and saves the whole periods object, so a no-op edit expands a sparse four-field strategy configuration into 24 fields. Preserve sparse/original fields unless intentionally changed."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_etappe5_api_e2e.py",
+    "/app/test_reports/iteration_6.json"
+  ],
+  "success_rate": {
+    "backend": "100% (48/48)",
+    "frontend": "82% (core list, dropdown, value persistence, Regime pool, and Backtester passed; lossy Strategy Builder save failed)"
+  },
+  "seed_data_creation": "No seed records created. One 180-day BTCUSDT backtest result was persisted by the normal E2E flow. Tim Flossbach was temporarily edited through the UI and then restored exactly to timeframe=1h, seeded=true, and the original 8 labels.",
+  "should_call_test_agent_after_fix": true,
+  "should_main_agent_self_test": false,
+  "test_credentials": "Admin credentials were read from /app/memory/test_credentials.md and authenticated successfully.",
+  "context_for_next_testing_agent": "All requested backend suites pass and no backtest is running. Last real run id 3d8f1a9eebc4 completed for BTCUSDT/180d/1h with 55 trades. Saved analysis ra_dddac80e was opened but not modified or deleted. Current Tim Flossbach definition was verified restored: timeframe 1h, seeded true, and original long/short labels intact.",
+  "rca_of_the_issue": "Reproduction: log in, open Strategies, edit Tim Flossbach, and save without changing anything. GET /api/strategies then reports timeframe='1m' instead of '1h', seeded is absent, and rule labels are regenerated. Root cause is a lossy frontend mapping: startEdit/deserializeRules discards r.label, and save builds a fresh definition containing name/description/indicators/rules/SL/CRV but not timeframe or other source fields. The backend correctly applies its create default timeframe='1m' to that incomplete payload, so this is a frontend round-trip/integration defect, not a seed or backend persistence failure."
+}

@@ -23,6 +23,13 @@ INDICATORS = [
     "adx", "plus_di", "minus_di", "cci",
     "keltner_upper", "keltner_middle", "keltner_lower",
     "donchian_high", "donchian_low",
+    # Etappe 5 – Struktur / Liquidität / Trendkanal / Range / Events:
+    "market_structure", "bos_up", "bos_dn",
+    "dist_support_pct", "dist_resistance_pct",
+    "eq_high_dist_pct", "eq_low_dist_pct",
+    "liq_sweep_low", "liq_sweep_high",
+    "channel_pos", "channel_slope_pct", "range_pos",
+    "dist_ema200_pct", "fomc_today", "days_to_fomc",
     # Zeit-Filter (Stunde 0-23, Europe/Berlin) – mit in_range/not_in_range
     "hour",
 ]
@@ -62,6 +69,21 @@ INDICATOR_META = {
     "keltner_lower": {"label": "Keltner Unten", "group": "Volatilität"},
     "donchian_high": {"label": "Donchian Hoch", "group": "Struktur"},
     "donchian_low": {"label": "Donchian Tief", "group": "Struktur"},
+    "market_structure": {"label": "Markt-Struktur (1=HH/HL, -1=LH/LL, 0=neutral)", "group": "Struktur"},
+    "bos_up": {"label": "Struktur-Bruch aufwärts (BOS, 1=aktiv)", "group": "Struktur"},
+    "bos_dn": {"label": "Struktur-Bruch abwärts (BOS, 1=aktiv)", "group": "Struktur"},
+    "dist_support_pct": {"label": "Abstand Support % (Swing-Level)", "group": "Struktur"},
+    "dist_resistance_pct": {"label": "Abstand Widerstand % (Swing-Level)", "group": "Struktur"},
+    "eq_high_dist_pct": {"label": "Abstand Equal Highs % (Liquidität)", "group": "Liquidität"},
+    "eq_low_dist_pct": {"label": "Abstand Equal Lows % (Liquidität)", "group": "Liquidität"},
+    "liq_sweep_low": {"label": "Liquidity Grab unter Tief (1=bullisch)", "group": "Liquidität"},
+    "liq_sweep_high": {"label": "Liquidity Grab über Hoch (1=bärisch)", "group": "Liquidität"},
+    "channel_pos": {"label": "Trendkanal-Position (0-100)", "group": "Trend"},
+    "channel_slope_pct": {"label": "Trendkanal-Steigung %", "group": "Trend"},
+    "range_pos": {"label": "Range-Position (0=Tief, 100=Hoch)", "group": "Struktur"},
+    "dist_ema200_pct": {"label": "Abstand EMA 200 %", "group": "Trend"},
+    "fomc_today": {"label": "FOMC-Meeting-Tag (1=heute)", "group": "Events"},
+    "days_to_fomc": {"label": "Tage bis FOMC-Entscheid", "group": "Events"},
     "hour": {"label": "Uhrzeit (Stunde 0-23, Berlin)", "group": "Zeit"},
 }
 
@@ -86,6 +108,10 @@ PERIOD_FIELDS = [
     {"key": "keltner_period", "label": "Keltner Periode", "default": 20},
     {"key": "keltner_mult", "label": "Keltner Multiplikator", "default": 2.0},
     {"key": "donchian_period", "label": "Donchian Periode", "default": 20},
+    {"key": "struct_pivot_wing", "label": "Struktur-Pivot Flügel (Kerzen)", "default": 3},
+    {"key": "bos_window", "label": "BOS/Sweep Gültigkeit (Kerzen)", "default": 10},
+    {"key": "channel_period", "label": "Trendkanal Periode", "default": 100},
+    {"key": "ema200_period", "label": "EMA-200 Periode", "default": 200},
 ]
 
 OPERATORS = ["<", ">", "<=", ">=", "==", "!=", "cross_above", "cross_below",

@@ -22,6 +22,17 @@ export const INDICATOR_POOL = [
   { id: 'ha_color', label: 'Heikin-Ashi' },
   { id: 'price_change_pct', label: 'Momentum %' },
   { id: 'atr_pct', label: 'ATR %' },
+  // Etappe 5 – Struktur / Liquidität / Trendkanal / Range / Events
+  { id: 'market_structure', label: 'Markt-Struktur (HH/HL)' },
+  { id: 'bos_up', label: 'Struktur-Bruch (BOS)' },
+  { id: 'dist_support_pct', label: 'Support/Widerstand-Nähe' },
+  { id: 'dist_ema200_pct', label: 'EMA 200 Trend' },
+  { id: 'channel_pos', label: 'Trendkanal-Reversion' },
+  { id: 'channel_slope_pct', label: 'Trendkanal-Richtung' },
+  { id: 'range_pos', label: 'Range-Trading' },
+  { id: 'liq_sweep_low', label: 'Liquidity Grab (Sweep)' },
+  { id: 'eq_low_dist_pct', label: 'Equal Highs/Lows-Nähe' },
+  { id: 'days_to_fomc', label: 'FOMC-Filter' },
 ];
 
 const OPT_GROUPS = [

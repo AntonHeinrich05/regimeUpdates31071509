@@ -114,6 +114,24 @@ class FastSeries:
             key = ("recent_high", p("swing_lookback", 10))
         elif name == "recent_low":
             key = ("recent_low", p("swing_lookback", 10))
+        # --- Etappe 5: Struktur / Liquidität / Kanal / Events -------------
+        elif name == "market_structure":
+            key = ("market_structure", p("struct_pivot_wing", 3))
+        elif name in ("bos_up", "bos_dn"):
+            key = (name, p("struct_pivot_wing", 3), p("bos_window", 10))
+        elif name in ("dist_support_pct", "dist_resistance_pct",
+                      "eq_high_dist_pct", "eq_low_dist_pct"):
+            key = (name, p("struct_pivot_wing", 3))
+        elif name in ("liq_sweep_low", "liq_sweep_high"):
+            key = (name, p("swing_lookback", 10), p("bos_window", 10))
+        elif name in ("channel_pos", "channel_slope_pct"):
+            key = (name, p("channel_period", 100))
+        elif name == "range_pos":
+            key = ("range_pos", p("donchian_period", 20))
+        elif name == "dist_ema200_pct":
+            key = ("dist_ema200_pct", p("ema200_period", 200))
+        elif name in ("fomc_today", "days_to_fomc"):
+            key = (name,)
         else:
             return np.full(self.n, np.nan)
 
@@ -250,6 +268,53 @@ class FastSeries:
             return pd.Series(self.high).shift(1).rolling(key[1], min_periods=1).max().to_numpy()
         if key[0] == "recent_low":
             return pd.Series(self.low).shift(1).rolling(key[1], min_periods=1).min().to_numpy()
+        # --- Etappe 5: Struktur / Liquidität / Kanal / Events -------------
+        if key[0] == "market_structure":
+            from services import structure_indicators as si
+            f = si.structure_features(self.high, self.low, self.close,
+                                      key[1], 10)
+            return f["market_structure"]
+        if key[0] in ("bos_up", "bos_dn"):
+            from services import structure_indicators as si
+            f = si.structure_features(self.high, self.low, self.close,
+                                      key[1], key[2])
+            self._cache[("bos_up", key[1], key[2])] = f["bos_up"]
+            self._cache[("bos_dn", key[1], key[2])] = f["bos_dn"]
+            return self._cache[key]
+        if key[0] in ("dist_support_pct", "dist_resistance_pct",
+                      "eq_high_dist_pct", "eq_low_dist_pct"):
+            from services import structure_indicators as si
+            f = si.sr_features(self.high, self.low, self.close, key[1])
+            for k2, arr in f.items():
+                self._cache[(k2, key[1])] = arr
+            return self._cache[key]
+        if key[0] in ("liq_sweep_low", "liq_sweep_high"):
+            from services import structure_indicators as si
+            f = si.sweep_features(self.high, self.low, self.close,
+                                  key[1], key[2])
+            self._cache[("liq_sweep_low", key[1], key[2])] = f["liq_sweep_low"]
+            self._cache[("liq_sweep_high", key[1], key[2])] = f["liq_sweep_high"]
+            return self._cache[key]
+        if key[0] in ("channel_pos", "channel_slope_pct"):
+            from services import structure_indicators as si
+            f = si.channel_features(self.close, key[1])
+            self._cache[("channel_pos", key[1])] = f["channel_pos"]
+            self._cache[("channel_slope_pct", key[1])] = f["channel_slope_pct"]
+            return self._cache[key]
+        if key[0] == "range_pos":
+            from services import structure_indicators as si
+            return si.range_pos(self.high, self.low, self.close, key[1])
+        if key[0] == "dist_ema200_pct":
+            e = self._cached_ema(key[1])
+            with np.errstate(invalid="ignore", divide="ignore"):
+                out = (self.close - e) / np.where(e != 0, e, np.nan) * 100
+            return out
+        if key[0] in ("fomc_today", "days_to_fomc"):
+            from services import structure_indicators as si
+            f = si.fomc_features(self.ts)
+            self._cache[("fomc_today",)] = f["fomc_today"]
+            self._cache[("days_to_fomc",)] = f["days_to_fomc"]
+            return self._cache[key]
         return np.full(n, np.nan)
 
     def _cached_ema(self, period: int) -> np.ndarray:

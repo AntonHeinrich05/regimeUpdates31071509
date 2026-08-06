@@ -57,6 +57,8 @@ async def lifespan(app: FastAPI):
         await app.mongodb.settings.insert_one({"_id": "scanner_settings", **scanner.settings})
 
     # load custom strategies
+    from strategies.flossbach import ensure_flossbach_seed
+    await ensure_flossbach_seed(app.mongodb)
     customs = await app.mongodb.custom_strategies.find().to_list(100)
     for c in customs:
         c.pop("_id", None)
