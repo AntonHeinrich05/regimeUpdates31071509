@@ -31,3 +31,19 @@ Gewünschte Verbesserungen (User):
 - P1: Änderungen ins GitHub-Repo pushen + Render-Deploy (User-Aktion via "Save to GitHub")
 - P2: 404-Mapping in manual_trade_action über Statuscodes statt String-Match
 - P2: Supervisor-Auto-Switch optional auch auf Fallback 2 kaskadieren
+
+## Merge Dean + Anton (06.06.2026 / Aug-Stände)
+- Basis: Deans Stand (github.com/dean06greif-ai/NewtrY-, Branch mainnewa) – AI-Trading, Bitunix, Strategy Lab, Autotrade, Performance Analytics
+- Eingepflegt von Anton (github.com/AntonHeinrich05/regimeUpdates31071509, Branch ema-einbau-...):
+  - EMA-Steigungs-Detektor im Regime Lab: detector='ema' wählbar, Periode 2–100 Tage (Default 14), zentrierte lag-freie Steigung für Final-Sicht, streng kausale für Live-Sicht, Hysterese (regime_engine.py, regime_reactive.py, regime_lab.py, RegimeChart/RegimeEngineSettings/RegimeLab.js, backend/scripts/ema_*)
+  - GitHub-Save-Fix: .env-Regeln aus .gitignore entfernt
+- Konfliktfrei: Deans HEAD und Antons Basis waren bei allen Regime-Dateien identisch
+- Verifiziert: 25/25 Backend-Tests + Frontend-UI (test_reports/iteration_3.json, tests/test_merge_ema_regime.py)
+- Login: Admin / admin (JWT), Env-Vars JWT_SECRET/ADMIN_USER/ADMIN_PASSWORD/TRADING_MODE in backend/.env
+
+## Nächste Schritte (Antons Plan)
+1. Analyse "EMA-Regime 720d v2" ansehen, Periode 5/9/14 vergleichen
+2. Regime-Strategie-Suche auf den neuen Final-Labels
+3. Walk-Forward-Backtest dynamischer Strategien mit LIVE-Labels (ohne Lookahead)
+4. Übergangsschutz, 5. Paper/Live, 6. KI erst danach
+
