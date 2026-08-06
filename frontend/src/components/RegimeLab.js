@@ -26,6 +26,129 @@ const loadState = () => { try { return JSON.parse(localStorage.getItem(STATE_KEY
 
 const scopeKey = (scope, symbol) => (scope === 'per_coin' ? `per_coin:${symbol}` : 'combined');
 
+// ---------------- EMA-Perioden-Vergleich (Detektor 'ema') ----------------
+function EmaPeriodCompare({ selCoins, timeframe, days, trainPct, engineConfig, jobBlocked }) {
+  const [periods, setPeriods] = useState('5, 9, 14');
+  const [job, setJob] = useState(null);
+  const [result, setResult] = useState(null);
+  const timer = useRef(null);
+  useEffect(() => () => clearInterval(timer.current), []);
+
+  const start = async () => {
+    if (!isAdmin()) { toast.error('Admin-Login erforderlich'); return; }
+    const ps = periods.split(',').map(x => parseFloat(x.trim())).filter(x => x >= 2 && x <= 100);
+    if (!ps.length) { toast.error('Perioden 2-100 Tage angeben, z.B. 5, 9, 14'); return; }
+    if (!selCoins.length) { toast.error('Mindestens 1 Coin wählen'); return; }
+    try {
+      const r = await fetch(`${API_URL}/api/regime-lab/ema-compare`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({ symbols: selCoins, timeframe, days, train_pct: trainPct,
+          periods: ps, engine_config: engineConfig || {} }),
+      });
+      const d = await r.json();
+      if (!r.ok) { toast.error(d.detail || 'Start fehlgeschlagen'); return; }
+      setResult(null);
+      setJob({ id: d.job_id, phase: 'Startet', progress: 0 });
+      timer.current = setInterval(async () => {
+        try {
+          const j = await fetch(`${API_URL}/api/regime-lab/status/${d.job_id}`).then(x => x.json());
+          setJob({ id: d.job_id, phase: j.phase, progress: j.progress, status: j.status });
+          if (j.status !== 'running') {
+            clearInterval(timer.current);
+            setJob(null);
+            if (j.status === 'done' && j.result?.rows) setResult(j.result);
+            else if (j.status === 'error') toast.error(j.error || 'Vergleich fehlgeschlagen');
+          }
+        } catch { /* nächster Poll */ }
+      }, 1500);
+    } catch { toast.error('Verbindungsfehler'); }
+  };
+
+  const cancel = async () => {
+    if (job?.id) await fetch(`${API_URL}/api/regime-lab/cancel/${job.id}`,
+      { method: 'POST', headers: authHeaders() }).catch(() => {});
+  };
+
+  return (
+    <div className="opt-row" data-testid="ema-compare-section">
+      <div className="opt-label">EMA-PERIODEN-VERGLEICH (DETEKTOR 'EMA')</div>
+      <div className="opt-small" style={{ marginBottom: 6 }}>
+        Gleiche Coins/Zeitraum wie oben, mehrere EMA-Perioden im direkten Vergleich:
+        Live=Final-Treffer (gesamt / Holdout / Trend), Phasendauern und Prüfung –
+        so findest du die beste Periode fürs Daytrading, ohne zu raten.
+      </div>
+      <div className="opt-setup" style={{ alignItems: 'center' }}>
+        <label className="opt-field" title="Kommagetrennte EMA-Perioden in Tagen (2-100), max. 8">
+          Perioden (Tage)
+          <input value={periods} onChange={e => setPeriods(e.target.value)}
+            placeholder="5, 9, 14" style={{ width: 110 }} data-testid="ema-compare-periods" />
+        </label>
+        <button className="opt-chip" onClick={start} disabled={!!job || jobBlocked}
+          data-testid="ema-compare-run">
+          <Play size={11} weight="fill" /> Vergleich starten
+        </button>
+        {job && (
+          <span className="opt-small" data-testid="ema-compare-status">
+            {job.phase} · {job.progress ?? 0}%
+            <button className="opt-chip" onClick={cancel} style={{ marginLeft: 6 }}
+              data-testid="ema-compare-cancel">Abbrechen</button>
+          </span>
+        )}
+      </div>
+      {result && (
+        <div style={{ overflowX: 'auto', marginTop: 6 }}>
+          <table className="rl-compare-table" data-testid="ema-compare-table"
+            style={{ borderCollapse: 'collapse', fontSize: 12, minWidth: 620 }}>
+            <thead>
+              <tr style={{ textAlign: 'left', opacity: 0.7 }}>
+                <th style={{ padding: '3px 10px 3px 0' }}>EMA</th>
+                <th style={{ padding: '3px 10px' }} title="Anteil der Kerzen, bei denen die Live-Sicht dieselbe Richtung sieht wie die finale Sicht">Live=Final</th>
+                <th style={{ padding: '3px 10px' }} title="Nur im Holdout (Walk-Forward-Zeitraum) – die ehrlichste Kennzahl">Holdout</th>
+                <th style={{ padding: '3px 10px' }} title="Nur auf Trend-Kerzen (Auf/Ab)">Trend-Treffer</th>
+                <th style={{ padding: '3px 10px' }} title="Durchschnittliche Phasendauer der finalen Sicht">Ø Phase final</th>
+                <th style={{ padding: '3px 10px' }} title="Durchschnittliche Phasendauer der Live-Sicht (kürzer = mehr Flackern)">Ø Phase live</th>
+                <th style={{ padding: '3px 10px' }}>Wechsel (final/live)</th>
+                <th style={{ padding: '3px 10px' }} title="Anteil der Kerzen, die gegen ihr Regime-Label laufen">Verstöße</th>
+                <th style={{ padding: '3px 10px' }}>Prüfung</th>
+              </tr>
+            </thead>
+            <tbody>
+              {result.rows.map(r => (
+                <tr key={r.period} data-testid={`ema-compare-row-${r.period}`}
+                  style={r.period === result.best_period
+                    ? { background: 'rgba(80,200,120,0.12)' } : undefined}>
+                  <td style={{ padding: '3px 10px 3px 0' }}>
+                    <b>{r.period}d</b>{r.period === result.best_period ? ' ★' : ''}
+                  </td>
+                  {r.error ? <td colSpan={8} className="neg">{r.error}</td> : (
+                    <>
+                      <td style={{ padding: '3px 10px' }}>{fmt(r.direction_pct, 1)}%</td>
+                      <td style={{ padding: '3px 10px' }}><b>{fmt(r.holdout_direction_pct, 1)}%</b></td>
+                      <td style={{ padding: '3px 10px' }}>{fmt(r.trend_hit_pct, 1)}%</td>
+                      <td style={{ padding: '3px 10px' }}>{fmt(r.avg_final_segment_days, 1)}d</td>
+                      <td style={{ padding: '3px 10px' }}>{fmt(r.avg_live_segment_days, 1)}d</td>
+                      <td style={{ padding: '3px 10px' }}>{r.switches_final} / {r.switches_live}</td>
+                      <td style={{ padding: '3px 10px' }}>{fmt(r.violation_pct, 1)}%</td>
+                      <td style={{ padding: '3px 10px' }} className={r.passed ? 'pos' : 'neg'}>
+                        {r.passed ? '✓' : '✗'}
+                      </td>
+                    </>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div className="opt-small" style={{ marginTop: 4 }}>
+            ★ = beste Holdout-Trefferquote. Tipp: die Sieger-Periode oben unter
+            Engine-Feineinstellungen → „EMA-Regime: Periode" eintragen und die
+            Analyse mit Detektor 'ema' starten.
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 const M = ({ m }) => m ? (
   <span className="opt-small">
     PnL <b className={m.pnl >= 0 ? 'pos' : 'neg'}>{fmt(m.pnl)}</b> · WR <b>{fmt(m.win_rate, 1)}%</b> ·
@@ -784,6 +907,9 @@ export default function RegimeLab({ onClose }) {
             </div>
           )}
         </div>
+
+        <EmaPeriodCompare selCoins={selCoins} timeframe={timeframe} days={days}
+          trainPct={trainPct} engineConfig={engineConfig} jobBlocked={jobBlocked} />
 
         <div className="opt-row">
           <div className="opt-label" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>

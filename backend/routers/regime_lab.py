@@ -129,6 +129,24 @@ async def start_calibration(body: Dict, _: bool = Depends(require_admin)):
     return {"status": "started", "job_id": job_id}
 
 
+@router.post("/api/regime-lab/ema-compare")
+async def start_ema_compare(body: Dict, _: bool = Depends(require_admin)):
+    """EMA-Perioden-Vergleich (z.B. 5/9/14) für den Detektor 'ema': gleiche
+    Daten, mehrere Perioden, Kennzahlen als Tabelle (Live=Final-Treffer,
+    Holdout, Phasendauern, Prüfung)."""
+    symbols = [s for s in (body.get("symbols") or []) if isinstance(s, str)]
+    if not symbols:
+        raise HTTPException(status_code=400, detail="Mindestens 1 Coin erforderlich")
+    _guard_no_running()
+    params = {k: body.get(k) for k in
+              ("symbols", "timeframe", "days", "periods", "train_pct",
+               "engine_config")}
+    job_id = lab.create_job("ema_compare", params)
+    task = asyncio.create_task(lab.run_ema_compare(job_id, body, state.db))
+    _watch_job_task(task, lab.JOBS, job_id)
+    return {"status": "started", "job_id": job_id}
+
+
 @router.get("/api/regime-lab/status/{job_id}")
 async def job_status(job_id: str):
     job = lab.JOBS.get(job_id)

@@ -92,6 +92,20 @@ export default function RegimeEngineSettings({ engine, setEngine, config, setCon
   const mode = Number(val('regime_mode') || 5);
   const adapted = !!val('auto_adapt') && val('adapt_profile') !== 'off';
   const profiles = defaults?.adapt_profiles || [];
+  const detector = String(val('detector') || 'reactive');
+  const groups = useMemo(() => {
+    const out = [];
+    const idx = {};
+    meta.forEach(m => {
+      const g = m.group || 'Allgemein';
+      if (idx[g] === undefined) {
+        idx[g] = out.length;
+        out.push({ name: g, detectors: m.detectors || null, items: [] });
+      }
+      out[idx[g]].items.push(m);
+    });
+    return out;
+  }, [meta]);
 
   const field = (m) => {
     const v = val(m.key);
@@ -204,8 +218,20 @@ export default function RegimeEngineSettings({ engine, setEngine, config, setCon
         )}
       </div>
       {engine === 'v2' && open && (
-        <div className="rl-engine-grid" data-testid="regime-engine-fields">
-          {meta.map(field)}
+        <div data-testid="regime-engine-fields">
+          {groups.map(g => {
+            const inactive = g.detectors && !g.detectors.includes(detector);
+            return (
+              <div key={g.name} style={inactive ? { opacity: 0.45 } : undefined}
+                data-testid={`engine-group-${g.name.replace(/[^a-zA-Z]+/g, '-').toLowerCase()}`}>
+                <div className="opt-small" style={{ fontWeight: 700, margin: '8px 0 2px', letterSpacing: 0.4 }}>
+                  {g.name.toUpperCase()}
+                  {inactive ? ' · WIRD VOM GEWÄHLTEN ERKENNUNGS-PRINZIP NICHT GENUTZT' : ''}
+                </div>
+                <div className="rl-engine-grid">{g.items.map(field)}</div>
+              </div>
+            );
+          })}
           {!meta.length && <span className="opt-small">Lade Engine-Einstellungen…</span>}
         </div>
       )}

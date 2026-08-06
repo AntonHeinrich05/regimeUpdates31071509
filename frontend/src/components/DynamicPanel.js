@@ -271,6 +271,33 @@ export default function DynamicPanel() {
                       data-testid={`dyn-require-confirm-${s.id}`} />
                     nur mit manueller Bestätigung
                   </label>
+                  <label style={{ display: 'flex', gap: 4, alignItems: 'center', cursor: 'pointer' }}
+                    title="Übergangsschutz: nach einem Regime-Wechsel greift eine Schutzregel gegen Flackern an den Übergängen (Standard: neue Trades gesperrt, offene laufen mit ihren Stops weiter)">
+                    <input type="checkbox" checked={s.settings?.transition_protection_enabled !== false}
+                      onChange={e => saveSettings(s.id, { transition_protection_enabled: e.target.checked })}
+                      data-testid={`dyn-transition-${s.id}`} />
+                    Übergangsschutz
+                  </label>
+                  {s.settings?.transition_protection_enabled !== false && (
+                    <>
+                      <select value={s.settings?.transition_mode || 'block_new'}
+                        onChange={e => saveSettings(s.id, { transition_mode: e.target.value })}
+                        data-testid={`dyn-transition-mode-${s.id}`}
+                        title="block_new = nur neue Trades sperren, offene laufen mit ihren Stops weiter (realistischer fürs Live-Trading) · close_open = offene Trades der betroffenen Coins zusätzlich kontrolliert schließen">
+                        <option value="block_new">neue Trades sperren (offene laufen weiter)</option>
+                        <option value="close_open">offene Trades schließen + sperren</option>
+                      </select>
+                      <label style={{ display: 'flex', gap: 4, alignItems: 'center' }}
+                        title="So lange sind nach einem Regime-Wechsel neue Trades auf den betroffenen Coins gesperrt">
+                        Sperre
+                        <input type="number" min={0} max={30} step={0.25}
+                          value={s.settings?.transition_lock_days ?? 0.5}
+                          onChange={e => saveSettings(s.id, { transition_lock_days: parseFloat(e.target.value) || 0 })}
+                          style={{ width: 55 }} data-testid={`dyn-transition-lock-${s.id}`} />
+                        Tage
+                      </label>
+                    </>
+                  )}
                   {s.settings?.auto_check_enabled && (
                     <>
                       <label style={{ display: 'flex', gap: 4, alignItems: 'center' }}>alle

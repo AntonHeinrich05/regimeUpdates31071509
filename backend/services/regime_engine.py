@@ -203,7 +203,8 @@ CONFIG_META = [
      "reaktiver, größer = glatter."),
     ("ema_regime_persist_days", "EMA-Regime: Live-Stabilität (Tage)", "Nur "
      "Detektor 'ema': die Live-Sicht übernimmt einen Wechsel erst, wenn er so "
-     "viele Tage stabil anliegt (Anti-Flicker)."),
+     "viele Tage stabil anliegt (Anti-Flicker / Bestätigungszeit, bis 30 Tage). "
+     "Höher = ruhigere Live-Prediction, aber späteres Umschalten."),
     ("rev_atr_mult", "Umkehr-Schwelle (x ATR)", "Ein Hoch-/Tiefpunkt gilt als "
      "Umkehrpunkt, wenn der Kurs um dieses ATR-Vielfache dagegen läuft. "
      "Kleiner = mehr, kürzere Phasen."),
@@ -308,6 +309,46 @@ CONFIG_META = [
     ("validate_vol_tol_mult", "Prüfung: Toleranz (x Vola)", "Wie stark ein Abschnitt "
      "gegen sein Label 'atmen' darf."),
 ]
+
+# Gruppierung der Einstellungen nach Erkennungs-Prinzip (für die Oberfläche).
+# detectors=None -> gilt für alle Detektoren; sonst Liste der Detektoren,
+# in denen die Einstellung tatsächlich wirkt.
+CONFIG_GROUPS: Dict[str, Dict] = {}
+
+
+def _grp(group: str, detectors, *keys):
+    for k in keys:
+        CONFIG_GROUPS[k] = {"group": group, "detectors": detectors}
+
+
+_grp("Allgemein", None,
+     "regime_mode", "detector", "auto_adapt", "adapt_profile", "chart_ema_days")
+_grp("Umkehrpunkte (Detektor 'reactive')", ["reactive"],
+     "rev_atr_mult", "persist_candles", "side_leg_atr_mult", "side_stall_days",
+     "mtf_confirm", "mtf_mult", "use_volume_confirm", "volume_boost")
+_grp("EMA-Regime (Detektor 'ema')", ["ema"],
+     "ema_regime_days", "ema_regime_thr", "ema_regime_smooth_days",
+     "ema_regime_persist_days")
+_grp("Phasen-Glättung", ["reactive", "ema"], "min_phase_days")
+_grp("EMA-Bestätigung (Live-Sicht)", ["reactive", "regression"],
+     "use_ema_confirm", "ema_fast_days", "ema_mid_days", "ema_slow_days",
+     "ema_slope_thr", "ema_persist_days")
+_grp("Trend-Regression (Detektor 'regression')", ["regression"],
+     "horizons_days", "trend_t", "trend_strong_t", "agreement_weight",
+     "require_adx", "adx_min", "adx_period_days", "require_efficiency",
+     "efficiency_min", "require_range_break", "range_window_days",
+     "range_lag_days", "long_confirm_frac", "gate_timeout_days",
+     "strong_bypass_range", "use_variance_ratio", "vr_k_days", "vr_min",
+     "smooth_days")
+_grp("Volatilität (5er/9er-Achse)", None,
+     "vol_metric", "vol_window_days", "vol_smooth_days", "vol_ref_days",
+     "vol_low_z", "vol_high_z", "vol_hysteresis")
+_grp("Wechsel-Logik", None, "min_hold_days")
+_grp("Wechsel-Logik (nur Detektor 'regression')", ["regression"],
+     "hysteresis", "confirm_days", "confidence_min")
+_grp("Prüfung (Validierung)", None,
+     "validate_min_segment_days", "validate_side_max_pct_per_day",
+     "validate_vol_tol_mult")
 
 
 # ---------------------------------------------------------------- Taxonomie
@@ -520,7 +561,7 @@ def resolve_config(config: Optional[Dict], timeframe: str, n_bars: int = 10 ** 9
     _f("ema_regime_days", 2.0, 100.0)
     _f("ema_regime_thr", 0.05, 1.0)
     _f("ema_regime_smooth_days", 0.25, 10.0)
-    _f("ema_regime_persist_days", 0.0, 5.0)
+    _f("ema_regime_persist_days", 0.0, 30.0)
     _f("rev_atr_mult", 0.5, 15.0)
     _f("rev_min_pct", 0.0, 10.0)
     _f("rev_max_pct", 1.0, 60.0)
@@ -1469,7 +1510,10 @@ def agreement_with_ideal(labels, ideal, mode: int = 9) -> Dict:
 def engine_defaults(mode: int = None) -> Dict:
     m = norm_mode(mode if mode is not None else DEFAULT_REGIME_MODE)
     return {"config": {k: v for k, v in DEFAULT_CONFIG.items()},
-            "meta": [{"key": k, "label": lbl, "help": hlp} for k, lbl, hlp in CONFIG_META],
+            "meta": [{"key": k, "label": lbl, "help": hlp,
+                      **CONFIG_GROUPS.get(k, {"group": "Allgemein",
+                                              "detectors": None})}
+                     for k, lbl, hlp in CONFIG_META],
             "regime_modes": [{"mode": mm, "count": mm,
                               "taxonomy": taxonomy(mm)} for mm in REGIME_MODES],
             "adapt_profiles": [{"key": k, "label": v["label"]}

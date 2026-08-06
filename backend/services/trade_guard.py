@@ -125,6 +125,17 @@ async def check_open_allowed(db, signal: Dict, timeframe: str) -> Tuple[bool, st
         if st["paused"]:
             return False, f"Kill-Switch aktiv bis {st['paused_until']} ({st['reason']})"
 
+    # Übergangsschutz dynamischer Strategien: nach einem Regime-Wechsel sind
+    # neue Trades auf dem betroffenen Symbol für die Sperrzeit blockiert
+    # (offene Trades laufen mit ihren Stops weiter).
+    now_iso = datetime.now(timezone.utc).isoformat()
+    lock = await db.dynamic_transition_locks.find_one(
+        {"symbol": signal["symbol"], "locked_until": {"$gt": now_iso}})
+    if lock:
+        return False, (f"Übergangsschutz: Regime-Wechsel auf {signal['symbol']} "
+                       f"({lock.get('name') or lock.get('dynamic_id')}) – neue "
+                       f"Trades gesperrt bis {lock['locked_until']}")
+
     if cfg.get("anti_stacking_enabled"):
         cooldown = float(cfg.get("stacking_cooldown_min", 30) or 30)
         since = (datetime.now(timezone.utc) - timedelta(minutes=cooldown)).isoformat()

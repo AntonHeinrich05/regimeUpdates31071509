@@ -446,6 +446,116 @@ async def run_analysis(job_id: str, body: Dict, db):
         job["phase"] = "Fehler"
 
 
+# ---------------- EMA-Perioden-Vergleich ----------------
+async def run_ema_compare(job_id: str, body: Dict, db):
+    """Vergleicht mehrere EMA-Perioden (z.B. 5/9/14) für den Detektor 'ema'
+    auf denselben Daten: Final-/Live-Segmente, Live=Final-Trefferquoten
+    (gesamt/Holdout/Trend), Phasendauern und Validierung – als Tabelle."""
+    job = JOBS[job_id]
+    try:
+        symbols = body.get("symbols") or []
+        timeframe = body.get("timeframe") or "15m"
+        days = int(min(max(int(body.get("days") or 360), 30), 5500))
+        train_pct = float(min(max(float(body.get("train_pct") or 75), 50), 100))
+        periods = [float(p) for p in (body.get("periods") or [5, 9, 14])
+                   if 2 <= float(p) <= 100][:8]
+        if not periods:
+            raise RuntimeError("Mindestens 1 EMA-Periode (2-100 Tage) angeben")
+        engine_config = dict(body.get("engine_config") or {})
+        conf_min = float(engine_config.get("confidence_min") or 0.55)
+        min_hold = float(engine_config.get("min_hold_days") or 0)
+
+        histories = await fetch_histories(symbols, days, timeframe, job)
+        if not histories:
+            raise RuntimeError("Zu wenig Daten für diesen Timeframe/Zeitraum")
+        bpd = rg.bars_per_day(timeframe)
+        bounds, train_hist = {}, {}
+        for sym, candles in histories.items():
+            cut = min(max(int(len(candles) * train_pct / 100.0), 100), len(candles))
+            train_hist[sym] = candles[:cut]
+            bounds[sym] = (int(candles[cut - 1]["timestamp"])
+                           if cut < len(candles) else None)
+
+        rows = []
+        for pi, period in enumerate(periods):
+            if job.get("cancel"):
+                raise JobCancelled()
+            job["phase"] = f"EMA {period:g} Tage rechnen"
+            job["progress"] = 10 + round(pi / len(periods) * 85)
+            ec = {**engine_config, "detector": "ema", "ema_regime_days": period}
+            model = await asyncio.to_thread(
+                rg.detect_regimes, train_hist, timeframe, 5, 3.0, 5.0,
+                engine="v2", engine_config=ec)
+            if not model:
+                rows.append({"period": period, "error": "Modell fehlgeschlagen"})
+                continue
+            agg = {"direction_pct": [], "holdout_direction_pct": [],
+                   "trend_hit_pct": [], "avg_final_days": [], "avg_live_days": [],
+                   "switches_final": 0, "switches_live": 0,
+                   "violation_pct": [], "passed": True}
+            for sym, candles in histories.items():
+                if job.get("cancel"):
+                    raise JobCancelled()
+                _labels, entry = await asyncio.to_thread(
+                    _symbol_payload, model, candles, timeframe,
+                    conf_min, min_hold, False, bounds.get(sym))
+                la = entry.get("live_agreement") or {}
+                for k in ("direction_pct", "holdout_direction_pct", "trend_hit_pct"):
+                    if la.get(k) is not None:
+                        agg[k].append(la[k])
+                segs = entry.get("segments") or []
+                lsegs = entry.get("live_segments") or []
+                if segs:
+                    agg["avg_final_days"].append(
+                        sum(s["bars"] for s in segs) / len(segs) / max(bpd, 1e-9))
+                if lsegs:
+                    agg["avg_live_days"].append(
+                        sum(s["bars"] for s in lsegs) / len(lsegs) / max(bpd, 1e-9))
+                agg["switches_final"] += max(len(segs) - 1, 0)
+                agg["switches_live"] += max(len(lsegs) - 1, 0)
+                va = entry.get("validation") or {}
+                if va.get("violation_bars_pct") is not None:
+                    agg["violation_pct"].append(va["violation_bars_pct"])
+                    agg["passed"] = agg["passed"] and bool(va.get("passed"))
+            mean = lambda xs: round(sum(xs) / len(xs), 1) if xs else None  # noqa: E731
+            rows.append({"period": period,
+                         "direction_pct": mean(agg["direction_pct"]),
+                         "holdout_direction_pct": mean(agg["holdout_direction_pct"]),
+                         "trend_hit_pct": mean(agg["trend_hit_pct"]),
+                         "avg_final_segment_days": mean(agg["avg_final_days"]),
+                         "avg_live_segment_days": mean(agg["avg_live_days"]),
+                         "switches_final": agg["switches_final"],
+                         "switches_live": agg["switches_live"],
+                         "violation_pct": mean(agg["violation_pct"]),
+                         "passed": agg["passed"]})
+        best = max((r for r in rows if r.get("holdout_direction_pct") is not None),
+                   key=lambda r: r["holdout_direction_pct"], default=None)
+        result = {"kind": "ema_compare", "rows": rows,
+                  "best_period": best["period"] if best else None,
+                  "symbols": list(histories.keys()), "timeframe": timeframe,
+                  "days": days, "train_pct": train_pct,
+                  "created_at": datetime.now(timezone.utc).isoformat()}
+        if db is not None:
+            try:
+                await db.regime_lab_runs.replace_one(
+                    {"id": job_id}, {"id": job_id, "result": result,
+                                     "created_at": result["created_at"]}, upsert=True)
+            except Exception as e:  # noqa: BLE001
+                logger.warning(f"ema_compare persist failed: {e}")
+        job["result"] = result
+        job["status"] = "done"
+        job["progress"] = 100
+        job["phase"] = "Fertig"
+    except JobCancelled:
+        job["status"] = "cancelled"
+        job["phase"] = "Abgebrochen"
+    except Exception as e:  # noqa: BLE001
+        logger.exception(f"ema compare {job_id} failed")
+        job["status"] = "error"
+        job["error"] = str(e)[:300]
+        job["phase"] = "Fehler"
+
+
 # ---------------- Wissenschaftliche Kalibrierung ----------------
 async def run_calibration(job_id: str, body: Dict, db):
     """Kalibrierungs-Job: Referenz-Regime (zentriert/HMM) berechnen und die

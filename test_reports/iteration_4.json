@@ -1,0 +1,43 @@
+{
+  "summary": "Iteration 4 (Regime-Fundament) verification — PASS. Backend: 14/14 pytest passed (38.19s) covering (1) BUG FIX local-worker package manifest+ZIP complete with worker.py, requirements.txt, README.md + core/services/strategies/models modules, (2) new POST /api/regime-lab/ema-compare returns rows with direction_pct/holdout_direction_pct/trend_hit_pct/avg_final_segment_days/avg_live_segment_days/switches/violation_pct/passed and best_period, (3) /api/regime-lab/engine/defaults meta entries all have 'group'+'detectors' fields and ema_regime_days maps to group 'EMA-Regime (Detektor \\'ema\\')' with detectors=['ema']; ema_regime_persist_days=10 accepted (clip raised 5->30), (4) POST /api/dynamic/{id}/settings persists transition_protection_enabled + transition_mode + transition_lock_days (clipped 0-30), invalid mode ignored, (5) services.trade_guard.check_open_allowed returns (False, 'Übergangsschutz…') when db.dynamic_transition_locks doc exists, (6) regressions /api/health, /api/auth/login, cloud regime-lab analyze detector=ema, /api/regime-lab/{aid}/optimize accept+cancel. Frontend: EMA-Perioden-Vergleich section fully functional — configured 1h/90d, periods '5, 14', backend returned kind=ema_compare with rows for both periods, table rendered with data-testid ema-compare-table + rows ema-compare-row-5 + ema-compare-row-14, best row 14d marked with ★ (green highlight, Holdout 62.5% > 51.0%). Engine-Feineinstellungen shows 10 grouped sections (engine-group-*), correctly dims 'EMA-Regime' group (opacity 0.45 + label 'WIRD VOM GEWÄHLTEN ERKENNUNGS-PRINZIP NICHT GENUTZT') at detector=reactive and switches to dimming 'Umkehrpunkte' + 'EMA-Bestätigung' + 'Trend-Regression' + 'Wechsel-Logik' groups after switching detector to 'ema'. DynamicPanel exposes the 3 transition controls (dyn-transition-{id} checkbox, dyn-transition-mode-{id} select defaulting to block_new, dyn-transition-lock-{id} input) for the test dynamic strategy.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Regime-Lab / RegimeEngineSettings", "issues": ["Pre-existing hydration warning '<span> cannot be a child of <option>' from DAY_OPTIONS rendering. Flagged in iteration_2 & iteration_3 – cosmetic only, not caused by this iteration."]}
+    ]
+  },
+  "ai_feature_verdicts": [
+    "regime-lab ema-compare (deterministic Python, not LLM) - pass - evidence: POST /api/regime-lab/ema-compare BTCUSDT 1h 90d [5,14] returned rows with per-period metrics (5d: dir 63.7% hold 51.0% trend 71.4% Ø final 3.7d Ø live 0.9d switches 22/92 viol 0.0% passed=✓; 14d: dir 69.4% hold 62.5% trend 76.2% Ø final 4.2d Ø live 1.1d switches 17/67 viol 0.0% passed=✓); best_period=14 - skill: none (deterministic)",
+    "regime-lab EMA detector cloud analyze - pass - evidence: detector=ema BTCUSDT 60d 1h ema_regime_days=9 job done with analysis_id",
+    "AI Strategy Lab / Trader / ML Lab (LLM-backed) - not-in-scope - reason: brief states AI provider keys not configured, only 500 crashes are bugs. Not exercised this iteration."
+  ],
+  "test_report_links": [
+    "/app/backend/tests/test_iter4_regime_fundament.py",
+    "/app/test_reports/pytest/iter4_regime_fundament.xml"
+  ],
+  "action_items": [
+    "(Optional / non-blocking) Fix pre-existing hydration warning '<span> cannot be a child of <option>' in RegimeLab.js DAY_OPTIONS rendering — still not addressed after 2 iterations of reports."
+  ],
+  "critical_code_review_comments": [
+    "Backend routers/local_worker.py L157-184: REQUIRED_WORKER_FILES check is defensive — manifest.complete=false surfaces missing files, package endpoint returns 500 with clear message rather than a broken ZIP. Good.",
+    "services/regime_engine.py L316-345: CONFIG_GROUPS dict is populated at import time via _grp() calls, with detectors=None meaning 'applies to all detectors'. engine_defaults() (L1512-1516) merges the group metadata into each meta entry deterministically. Clean.",
+    "services/regime_engine.py L564: ema_regime_persist_days clip raised to 30 (previously 5). Verified via analyze with value=10 not raising error.",
+    "services/trade_guard.py L131-137: transition lock check runs BEFORE anti-stacking, uses db.dynamic_transition_locks with locked_until > now_iso — correct ISO string comparison because ISO timestamps sort lexicographically. Good.",
+    "routers/dynamic.py L146-156: transition_mode validation uses tuple ('block_new','close_open') containment; invalid values silently ignored (not 400). Documented in test_invalid_mode_ignored. Acceptable UX; consider a 400 response if strictness is desired.",
+    "services/regime_lab.py run_ema_compare L450-556: uses asyncio.to_thread for the CPU-heavy detect_regimes + _symbol_payload — event loop stays responsive. Good. Rows are per-period, and best_period is chosen by max(holdout_direction_pct). Deterministic.",
+    "frontend RegimeLab.js L30-133 EmaPeriodCompare: polls /api/regime-lab/status/{id} every 1500ms; stops on non-running. Passes engineConfig from parent (engine settings). Correctly hides table until result. data-testids present.",
+    "frontend RegimeEngineSettings.js L220-236: dimming via inline style opacity 0.45 with prefix label 'WIRD VOM… NICHT GENUTZT'. Verified live for reactive & ema detectors."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iter4_regime_fundament.py (NEW, 14 tests: local-worker package bug fix, engine defaults groups+detectors, ema_regime_persist_days clip, ema-compare endpoint, dynamic /settings transition fields, trade_guard transition-lock enforcement, regressions)"
+  ],
+  "success_rate": {"backend": "100% (14/14)", "frontend": "100% (ema-compare run + engine dimming + dyn-transition controls)"},
+  "test_credentials": "Admin / admin (from /app/memory/test_credentials.md)",
+  "seed_data_creation": "1 minimal test dynamic strategy inserted directly into db.dynamic_strategies (id starts with 'dyn_test_'). Kept for reproducibility of the DynamicPanel transition test. Safe to delete via DELETE /api/dynamic/{id}. Two additional transient regime analyses created via cloud analyze tests (visible in /api/regime-lab/list as 'Regime-Analyse 1h · 60d' and via the ema-compare run in db.regime_lab_runs). No cleanup required.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Iteration 4 (Regime-Fundament) is fully verified. Test file /app/backend/tests/test_iter4_regime_fundament.py is a good regression suite (~38s). Auth: Admin/admin. Notes: (1) Backend regime-lab only allows ONE running job at a time (409 conflict) — tests serialize via _wait_for_slot helper. (2) ema-compare with 1 coin/90d/2 periods completes in ~15-25s on cloud execution. (3) Local worker e2e (execution=local) was previously verified by main agent (worker 1.8.0) and by test_local_worker.py; not re-run here to avoid long-running local subprocess. (4) Pre-existing <span> in <option> hydration warning still not fixed (flagged 3 iterations in a row).",
+  "rca_of_the_issue": "N/A — iteration 4 verification, no bugs found. Bug fix from this iteration (missing /app/local_worker/*) confirmed fixed."
+}

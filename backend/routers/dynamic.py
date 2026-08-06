@@ -143,6 +143,17 @@ async def dynamic_settings(did: str, body: Dict, _: bool = Depends(require_admin
         s["check_interval_minutes"] = int(min(max(int(body["check_interval_minutes"]), 5), 1440))
     if body.get("check_days") is not None:
         s["check_days"] = int(min(max(int(body["check_days"]), 7), 90))
+    # Übergangsschutz beim Regime-Wechsel
+    if "transition_protection_enabled" in body:
+        s["transition_protection_enabled"] = bool(body["transition_protection_enabled"])
+    if body.get("transition_mode") in ("block_new", "close_open"):
+        s["transition_mode"] = body["transition_mode"]
+    if body.get("transition_lock_days") is not None:
+        try:
+            s["transition_lock_days"] = float(min(max(
+                float(body["transition_lock_days"]), 0.0), 30.0))
+        except (TypeError, ValueError):
+            pass
     await state.db.dynamic_strategies.update_one({"id": did}, {"$set": {"settings": s}})
     return {"status": "success", "settings": s}
 

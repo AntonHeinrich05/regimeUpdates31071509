@@ -7,8 +7,8 @@ damit beide Wege exakt dieselbe Logik verwenden.
 import asyncio
 import logging
 import uuid
-from datetime import datetime, timezone
-from typing import Dict
+from datetime import datetime, timedelta, timezone
+from typing import Dict, Optional
 
 import aiohttp
 
@@ -280,6 +280,56 @@ async def apply_active(doc: Dict) -> list:
     return await apply_configs(doc)
 
 
+def _switched_symbols(doc: Dict, new_state: Dict) -> list:
+    """Symbole, deren Regime sich gegenüber dem letzten Zustand geändert hat."""
+    old_per = ((doc.get("last_state") or {}).get("per_symbol") or {})
+    out = []
+    for sym, st in (new_state.get("per_symbol") or {}).items():
+        if st.get("error") or st.get("regime") is None:
+            continue
+        old = old_per.get(sym) or {}
+        if old.get("regime") is not None and old.get("regime") != st.get("regime"):
+            out.append(sym)
+    return out
+
+
+async def transition_protect(doc: Dict, symbols: list, new_state: Dict) -> Optional[Dict]:
+    """Übergangsschutz beim Regime-Wechsel: neue Trades auf den betroffenen
+    Symbolen für die Sperrzeit blockieren (Standard) – optional zusätzlich
+    offene Trades kontrolliert schließen (transition_mode='close_open')."""
+    s = doc.get("settings") or {}
+    if s.get("transition_protection_enabled") is False or not symbols:
+        return None
+    mode = str(s.get("transition_mode") or "block_new")
+    lock_days = float(s.get("transition_lock_days", 0.5) or 0)
+    until = (datetime.now(timezone.utc) + timedelta(days=lock_days)).isoformat() \
+        if lock_days > 0 else None
+    info = {"mode": mode, "symbols": symbols, "locked_until": until, "closed": []}
+    per = new_state.get("per_symbol") or {}
+    if until:
+        for sym in symbols:
+            await state.db.dynamic_transition_locks.update_one(
+                {"dynamic_id": doc["id"], "symbol": sym},
+                {"$set": {"dynamic_id": doc["id"], "name": doc.get("name"),
+                          "symbol": sym, "locked_until": until, "mode": mode,
+                          "created_at": _now_iso(),
+                          "to_label": (per.get(sym) or {}).get("label")}},
+                upsert=True)
+    if mode == "close_open":
+        rows = await state.db.auto_trades.find(
+            {"symbol": {"$in": symbols}, "status": "open"}).to_list(100)
+        for t in rows:
+            try:
+                price = scanner.current_price(t["symbol"]) or t.get("entry")
+                res = await autotrader.manual_close(t["id"], price)
+                if res is not None and not (isinstance(res, dict) and res.get("error")):
+                    info["closed"].append(t["id"])
+            except Exception as e:  # noqa: BLE001
+                logger.warning(f"Übergangsschutz: Close {t.get('id')} fehlgeschlagen: {e}")
+    logger.info(f"Übergangsschutz {doc['id']}: {mode} · {symbols} · Sperre bis {until}")
+    return info
+
+
 async def check_one(doc: Dict, days: int, auto_apply: bool) -> Dict:
     """Kompletter Prüf-Zyklus für EINE dynamische Strategie: Regime bestimmen,
     Wechsel protokollieren, optional automatisch übernehmen.
@@ -290,7 +340,14 @@ async def check_one(doc: Dict, days: int, auto_apply: bool) -> Dict:
     s = doc.get("settings") or {}
     needs_confirm = bool(s.get("require_confirmation"))
     new_state = await refresh_state(doc, days)
+    switched_syms = _switched_symbols(doc, new_state)
     switches = await log_switches(doc, new_state, auto_applied=auto_apply and not needs_confirm)
+    transition = None
+    if switched_syms:
+        try:
+            transition = await transition_protect(doc, switched_syms, new_state)
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"Übergangsschutz fehlgeschlagen: {e}")
     update = {"last_state": new_state}
     pending = None
     if switches and auto_apply and needs_confirm:
@@ -311,7 +368,7 @@ async def check_one(doc: Dict, days: int, auto_apply: bool) -> Dict:
         except Exception as e:  # noqa: BLE001
             logger.warning(f"dynamic auto-apply failed: {e}")
     return {"state": new_state, "switches": switches, "applied": applied,
-            "pending": pending}
+            "pending": pending, "transition": transition}
 
 
 def _due(doc: Dict) -> bool:
