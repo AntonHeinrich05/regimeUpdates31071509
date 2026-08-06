@@ -1,0 +1,48 @@
+{
+  "summary": "Getestet: Fallback2 (KI-Team) + Max. Kapital pro Trade (KI Trader) + neuer Endpoint /api/autotrade/trade/{id}/action (Trades -> Offene Trades) + Entfernen des Chart-Close-Buttons. Backend: 20/21 Tests PASSED, 1 SKIPPED (E2E-Trade-Öffnung nicht möglich weil KI-Kill-Switch aktiv ist – kein Bug der neuen Features). Frontend: Login/Trades-View/Chart/AITradingPanel geprüft, alle relevanten data-testids vorhanden und funktional.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {
+        "flow": "AITradingPanel -> Setup -> ai-max-capital-per-trade (getippte Zahl)",
+        "issue": "Beim schnellen Eintippen mehrerer Ziffern (Type-Race) synchronisiert der Panel-State während des Speicherns zurück von /api/ai/status und der Input-Wert kann Zeichen verlieren (getippt '175', gespeichert '5'). Einmaliges Setzen per fill()/Blur funktioniert; für den echten Nutzer nur bei sehr schnellem Tippen sichtbar. Vorschlag: onChange debouncen ODER Input lokal (uncontrolled) halten und erst onBlur POSTen.",
+        "affected_selectors": ["[data-testid=ai-max-capital-per-trade]"]
+      }
+    ],
+    "design_issues": [
+      {
+        "screen": "MainChart.css",
+        "issues": ["Ungenutzte CSS-Regeln .chart-open-badge .cob-close* verbleiben (Button ist im JSX entfernt). Kein Bug, nur toter CSS-Code – Cleanup empfohlen."]
+      }
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_fallback2_capital_trades.py",
+    "/app/backend/tests/test_iter_fb2_capital_e2e.py",
+    "/app/test_reports/pytest/iter_fb2_all.xml"
+  ],
+  "action_items": [
+    "Optional: AITradingPanel.ai-max-capital-per-trade Input debouncen / uncontrolled + onBlur POST, um Race beim Tippen zu vermeiden.",
+    "Optional: Ungenutzte cob-close CSS-Regeln in MainChart.css entfernen.",
+    "Für vollständigen E2E-Test von partial_close/adjust_sl/adjust_tp muss der aktuelle Kill-Switch (3 Verlust-Trades in Folge) manuell zurückgesetzt oder ein Test-Trade seed-geladen werden – wurde im Test bewusst NICHT umgangen (Produkt-Sicherheitsmechanik)."
+  ],
+  "critical_code_review_comments": [
+    "routers/autotrade.py manual_trade_action: gute Trennung (action=close bleibt beim Legacy-Endpoint) – Validierung 1<=value<=99 für partial_close und value>0 für Preise korrekt. 404-Mapping über String-Match ('nicht gefunden') ist fragil – besser Statuscode/Enum aus trade_manager zurückgeben.",
+    "services/ai_roles.py fallback2: Chain-Reihenfolge (primary -> fb1 -> fb2) + Ketten-Umstellung außerhalb active_hours ist Unit-getestet und korrekt.",
+    "AITradingPanel: controlled Input mit direktem POST je Keystroke ist anfällig für Race-Conditions mit /api/ai/status Poll – siehe integration_issues."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iter_fb2_capital_e2e.py"
+  ],
+  "success_rate": {"backend": "95% (20/21, 1 skip bedingt durch Produkt-Kill-Switch)", "frontend": "100% der prüfbaren Features"},
+  "seed_data_creation": "Keine dauerhaften Seeds; POST /api/ai/config max_capital_per_trade wurde nach jedem Test zurück auf 0 gesetzt; POST /api/ai/roles fallback2 wurde nach Testen zurück auf None gesetzt.",
+  "should_call_test_agent_after_fix": false,
+  "should_main_agent_self_test": true,
+  "test_credentials": "Admin / Dean06Greif!/Admin (aus /app/memory/test_credentials.md)",
+  "context_for_next_testing_agent": "Kill-Switch war während des Tests aktiv (3 Verlust-Trades in Folge, bis 2026-08-07). Zum vollständigen E2E von /api/autotrade/trade/{id}/action gegen einen ECHTEN offenen Paper-Trade muss zuerst der Kill-Switch abgelaufen sein oder ein Test-Paper-Trade direkt in mongodb.auto_trades geseedet werden. Die Endpoint-Validierung (400/401/403/404) ist bereits abgedeckt.",
+  "rca_of_the_issue": "Keine Blocker gefunden. Der einzige beobachtbare UI-Nebeneffekt (Input verliert Zeichen bei sehr schnellem Tippen) ist ein Race zwischen /api/ai/status-Poll (setzt lokalen cfg-State) und dem controlled input, dessen value an cfg.max_capital_per_trade hängt. Auslöser: keystroke-getriebener POST /api/ai/config, dessen Antwort kurz danach vom Status-Refresh überschrieben wird. Empfohlener Fix: uncontrolled Input mit lokalem State + onBlur/Speichern-Button (bereits im AITradingPanel-Muster vorhanden für andere Felder)."
+}

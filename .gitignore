@@ -79,4 +79,18 @@ agenthub/agents/youtube/db
 memory/test_credentials.md
 
 # Mobile development
-android-sdk/
+android-sdk/frontend/node_modules/.cache/default-development/1.pack
+frontend/node_modules/.cache/default-development/2.pack
+frontend/node_modules/.cache/default-development/5.pack
+frontend/node_modules/.cache/default-development/8.pack
+frontend/node_modules/.cache/default-development/1.pack
+# .env-Dateien werden BEWUSST mitversioniert (lokale Demo-Werte, keine echten
+# Secrets) - sonst schlägt "Save to Github" beim git add fehl.
+credentials.json
+*.key
+.credentials
+frontend/node_modules/.cache/default-development/0.pack
+.env
+.env.*
+*.env
+frontend/node_modules/.cache/default-development/3.pack
