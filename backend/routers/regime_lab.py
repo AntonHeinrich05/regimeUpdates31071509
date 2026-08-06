@@ -147,6 +147,25 @@ async def start_ema_compare(body: Dict, _: bool = Depends(require_admin)):
     return {"status": "started", "job_id": job_id}
 
 
+@router.post("/api/regime-lab/kombi-calibrate")
+async def start_kombi_calibrate(body: Dict, _: bool = Depends(require_admin)):
+    """Auto-Kalibrierung Kombi-Detektor: findet Trend-Schwelle und
+    Steigungs-Fenster, mit denen die mittlere Final-Phasendauer im
+    5-15-Tage-Zielband liegt und die Holdout-Trefferquote maximal ist."""
+    symbols = [s for s in (body.get("symbols") or []) if isinstance(s, str)]
+    if not symbols:
+        raise HTTPException(status_code=400, detail="Mindestens 1 Coin erforderlich")
+    _guard_no_running()
+    params = {k: body.get(k) for k in
+              ("symbols", "timeframe", "days", "train_pct", "thr_grid",
+               "slope_grid", "target_min_days", "target_max_days",
+               "engine_config")}
+    job_id = lab.create_job("kombi_calibrate", params)
+    task = asyncio.create_task(lab.run_kombi_calibrate(job_id, body, state.db))
+    _watch_job_task(task, lab.JOBS, job_id)
+    return {"status": "started", "job_id": job_id}
+
+
 @router.get("/api/regime-lab/status/{job_id}")
 async def job_status(job_id: str):
     job = lab.JOBS.get(job_id)

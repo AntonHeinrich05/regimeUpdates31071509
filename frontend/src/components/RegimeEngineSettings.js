@@ -6,7 +6,7 @@ const API_URL = process.env.REACT_APP_BACKEND_URL;
 
 const BOOL_KEYS = ['require_adx', 'require_efficiency', 'require_range_break',
   'strong_bypass_range', 'use_variance_ratio', 'auto_adapt', 'mtf_confirm',
-  'use_volume_confirm', 'use_ema_confirm'];
+  'use_volume_confirm', 'use_ema_confirm', 'kombi_pivot_accel'];
 
 const MODE_LABELS = {
   3: '3 Regime · Aufwärts / Seitwärts / Abwärts',
@@ -153,6 +153,7 @@ export default function RegimeEngineSettings({ engine, setEngine, config, setCon
             data-testid="engine-cfg-detector">
             <option value="reactive">Umkehrpunkte (Standard)</option>
             <option value="ema">EMA-Steigung (einfach & glatt)</option>
+            <option value="kombi">Kombi (EMA + Umkehrpunkte)</option>
             <option value="regression">Regression (alt)</option>
           </select>
         </label>

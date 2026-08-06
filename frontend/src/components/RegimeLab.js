@@ -149,6 +149,152 @@ function EmaPeriodCompare({ selCoins, timeframe, days, trainPct, engineConfig, j
   );
 }
 
+// ---------------- Kombi-Detektor: Auto-Kalibrierung ----------------
+function KombiAutoCalibrate({ selCoins, timeframe, days, trainPct, engineConfig,
+  setEngineConfig, jobBlocked }) {
+  const [job, setJob] = useState(null);
+  const [result, setResult] = useState(null);
+  const [applied, setApplied] = useState(false);
+  const timer = useRef(null);
+  useEffect(() => () => clearInterval(timer.current), []);
+
+  const start = async () => {
+    if (!isAdmin()) { toast.error('Admin-Login erforderlich'); return; }
+    if (!selCoins.length) { toast.error('Mindestens 1 Coin wählen'); return; }
+    try {
+      const r = await fetch(`${API_URL}/api/regime-lab/kombi-calibrate`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({ symbols: selCoins, timeframe, days, train_pct: trainPct,
+          engine_config: engineConfig || {} }),
+      });
+      const d = await r.json();
+      if (!r.ok) { toast.error(d.detail || 'Start fehlgeschlagen'); return; }
+      setResult(null); setApplied(false);
+      setJob({ id: d.job_id, phase: 'Startet', progress: 0 });
+      timer.current = setInterval(async () => {
+        try {
+          const j = await fetch(`${API_URL}/api/regime-lab/status/${d.job_id}`).then(x => x.json());
+          setJob({ id: d.job_id, phase: j.phase, progress: j.progress, status: j.status });
+          if (j.status !== 'running') {
+            clearInterval(timer.current);
+            setJob(null);
+            if (j.status === 'done' && j.result?.rows) setResult(j.result);
+            else if (j.status === 'error') toast.error(j.error || 'Kalibrierung fehlgeschlagen');
+          }
+        } catch { /* nächster Poll */ }
+      }, 1500);
+    } catch { toast.error('Verbindungsfehler'); }
+  };
+
+  const cancel = async () => {
+    if (job?.id) await fetch(`${API_URL}/api/regime-lab/cancel/${job.id}`,
+      { method: 'POST', headers: authHeaders() }).catch(() => {});
+  };
+
+  const apply = () => {
+    if (!result?.best_config) return;
+    setEngineConfig({ ...(engineConfig || {}), ...result.best_config });
+    setApplied(true);
+    toast.success(`Kombi kalibriert: Schwelle ${result.best.thr} · Fenster ${result.best.slope_days}d übernommen`);
+  };
+
+  const isBest = (r) => result?.best && r.thr === result.best.thr
+    && r.slope_days === result.best.slope_days;
+
+  return (
+    <div className="opt-row" data-testid="kombi-calibrate-section">
+      <div className="opt-label">AUTO-KALIBRIERUNG (DETEKTOR 'KOMBI')</div>
+      <div className="opt-small" style={{ marginBottom: 6 }}>
+        Sucht automatisch die ideale Trend-Schwelle und das Steigungs-Fenster für den
+        Kombi-Detektor: Ø Final-Phasendauer im 5–15-Tage-Zielband bei maximaler
+        Holdout-Trefferquote (Live=Final, kein Lookahead). EMA-Periode und alle
+        anderen Einstellungen bleiben wie oben konfiguriert.
+      </div>
+      <div className="opt-setup" style={{ alignItems: 'center' }}>
+        <button className="opt-chip" onClick={start} disabled={!!job || jobBlocked}
+          data-testid="kombi-calibrate-run">
+          <Play size={11} weight="fill" /> Auto-Kalibrierung starten
+        </button>
+        {job && (
+          <span className="opt-small" data-testid="kombi-calibrate-status">
+            {job.phase} · {job.progress ?? 0}%
+            <button className="opt-chip" onClick={cancel} style={{ marginLeft: 6 }}
+              data-testid="kombi-calibrate-cancel">Abbrechen</button>
+          </span>
+        )}
+      </div>
+      {result && (
+        <div style={{ overflowX: 'auto', marginTop: 6 }}>
+          <div className="opt-setup" style={{ alignItems: 'center', marginBottom: 4 }}>
+            {result.best ? (
+              <>
+                <span className="opt-small" data-testid="kombi-calibrate-best">
+                  Bestes Ergebnis: Schwelle <b>{result.best.thr}</b> ·
+                  Fenster <b>{result.best.slope_days}d</b> ·
+                  Ø Phase <b>{fmt(result.best.avg_final_segment_days, 1)}d</b>
+                  {result.best.in_target ? ' ✓ im Zielband' : ' ⚠ außerhalb 5–15d'} ·
+                  Holdout <b>{fmt(result.best.holdout_direction_pct, 1)}%</b>
+                </span>
+                <button className="opt-chip" onClick={apply} disabled={applied}
+                  data-testid="kombi-calibrate-apply">
+                  {applied ? '✓ Übernommen' : 'Beste Werte übernehmen'}
+                </button>
+              </>
+            ) : <span className="opt-small">Kein bewertbares Ergebnis</span>}
+          </div>
+          <table className="rl-compare-table" data-testid="kombi-calibrate-table"
+            style={{ borderCollapse: 'collapse', fontSize: 12, minWidth: 640 }}>
+            <thead>
+              <tr style={{ textAlign: 'left', opacity: 0.7 }}>
+                <th style={{ padding: '3px 10px 3px 0' }}>Schwelle</th>
+                <th style={{ padding: '3px 10px' }}>Fenster</th>
+                <th style={{ padding: '3px 10px' }} title="Durchschnittliche Phasendauer der finalen Sicht – Ziel: 5-15 Tage">Ø Phase final</th>
+                <th style={{ padding: '3px 10px' }} title="Liegt die Phasendauer im 5-15-Tage-Zielband?">Zielband</th>
+                <th style={{ padding: '3px 10px' }} title="Nur im Holdout (Walk-Forward-Zeitraum) – die ehrlichste Kennzahl">Holdout</th>
+                <th style={{ padding: '3px 10px' }} title="Anteil der Kerzen, bei denen die Live-Sicht dieselbe Richtung sieht wie die finale Sicht">Live=Final</th>
+                <th style={{ padding: '3px 10px' }} title="Nur auf Trend-Kerzen (Auf/Ab)">Trend-Treffer</th>
+                <th style={{ padding: '3px 10px' }}>Wechsel (final/live)</th>
+                <th style={{ padding: '3px 10px' }} title="Holdout-Trefferquote minus 4 Punkte je Tag außerhalb des Zielbands">Score</th>
+              </tr>
+            </thead>
+            <tbody>
+              {result.rows.slice(0, 12).map((r, idx) => (
+                <tr key={`${r.thr}-${r.slope_days}`}
+                  data-testid={`kombi-calibrate-row-${idx}`}
+                  style={isBest(r) ? { background: 'rgba(80,200,120,0.12)' } : undefined}>
+                  <td style={{ padding: '3px 10px 3px 0' }}>
+                    <b>{r.thr}</b>{isBest(r) ? ' ★' : ''}
+                  </td>
+                  {r.error ? <td colSpan={8} className="neg">{r.error}</td> : (
+                    <>
+                      <td style={{ padding: '3px 10px' }}>{r.slope_days}d</td>
+                      <td style={{ padding: '3px 10px' }}><b>{fmt(r.avg_final_segment_days, 1)}d</b></td>
+                      <td style={{ padding: '3px 10px' }} className={r.in_target ? 'pos' : 'neg'}>
+                        {r.in_target ? '✓' : '✗'}
+                      </td>
+                      <td style={{ padding: '3px 10px' }}><b>{fmt(r.holdout_direction_pct, 1)}%</b></td>
+                      <td style={{ padding: '3px 10px' }}>{fmt(r.direction_pct, 1)}%</td>
+                      <td style={{ padding: '3px 10px' }}>{fmt(r.trend_hit_pct, 1)}%</td>
+                      <td style={{ padding: '3px 10px' }}>{r.switches_final} / {r.switches_live}</td>
+                      <td style={{ padding: '3px 10px' }}>{fmt(r.score, 2)}</td>
+                    </>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div className="opt-small" style={{ marginTop: 4 }}>
+            ★ = bester Score ({result.combos} Kombinationen geprüft, Top 12 angezeigt).
+            Mit „Beste Werte übernehmen" landen Schwelle + Fenster direkt in den
+            Engine-Einstellungen (Detektor wird auf 'kombi' gestellt) – danach die
+            Analyse oben neu starten.
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 const M = ({ m }) => m ? (
   <span className="opt-small">
     PnL <b className={m.pnl >= 0 ? 'pos' : 'neg'}>{fmt(m.pnl)}</b> · WR <b>{fmt(m.win_rate, 1)}%</b> ·
@@ -910,6 +1056,10 @@ export default function RegimeLab({ onClose }) {
 
         <EmaPeriodCompare selCoins={selCoins} timeframe={timeframe} days={days}
           trainPct={trainPct} engineConfig={engineConfig} jobBlocked={jobBlocked} />
+
+        <KombiAutoCalibrate selCoins={selCoins} timeframe={timeframe} days={days}
+          trainPct={trainPct} engineConfig={engineConfig}
+          setEngineConfig={setEngineConfig} jobBlocked={jobBlocked} />
 
         <div className="opt-row">
           <div className="opt-label" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>

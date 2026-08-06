@@ -1,0 +1,45 @@
+{
+  "summary": "Etappe 1 Kombi verification completed. Backend passed 22/22 tests: the supplied 16-test detector suite plus 6 public-API/E2E tests covering defaults/meta, auth/input validation, the exact 4-combination BTCUSDT 180d calibration job, and persisted 120d analyses for kombi/reactive/ema with final and live segments. Frontend passed Kombi settings visibility/dimming and full auto-calibration status/table/best/apply/toast flow. One reproducible presentation bug remains: saved Kombi analyses are labeled as the reactive detector and display reactive settings in the analysis summary.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {
+        "component": "RegimeLab AnalysisDetail",
+        "issue": "A saved analysis whose backend model config has detector='kombi' is rendered as 'Umkehrpunkt-Erkennung (reaktiv)' and shows rev_atr_mult/persist_candles instead of Kombi EMA threshold, slope window, and dominance settings.",
+        "selector": "[data-testid='regime-analysis-detail'] > .opt-small:first-child",
+        "priority": "MEDIUM"
+      }
+    ],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_etappe1_kombi.py",
+    "/app/backend/tests/backend_test.py",
+    "/app/test_reports/pytest/iteration_5_kombi.xml",
+    "/app/test_reports/pytest/iteration_5_e2e.xml"
+  ],
+  "action_items": [
+    "Add a detector==='kombi' branch to RegimeLab.js AnalysisDetail summary so saved Kombi analyses are identified correctly and show kombi_ema_days, kombi_thr, kombi_slope_days, kombi_persist_days, and kombi_dominance_days."
+  ],
+  "critical_code_review_comments": [
+    "RegimeLab.js AnalysisDetail only special-cases detector 'ema'; its generic non-regression branch treats both 'reactive' and the new 'kombi' detector as reactive. This is the root cause of the reproduced misleading saved-analysis summary."
+  ],
+  "updated_files": [
+    "/app/backend/tests/backend_test.py",
+    "/app/test_reports/iteration_5.json"
+  ],
+  "success_rate": {
+    "backend": "100% (22/22)",
+    "frontend": "95% (all requested settings/calibration flows passed; 1 saved-analysis labeling bug)"
+  },
+  "seed_data_creation": "Created three transient 120-day detector analyses and one 30-day UI Kombi analysis; all analyses were deleted after verification. Three Kombi calibration run records were persisted in regime_lab_runs (one backend E2E and two UI runs).",
+  "should_call_test_agent_after_fix": false,
+  "should_main_agent_self_test": true,
+  "test_credentials": "The credentials file is empty, but the review request explicitly supplied Admin/admin; those supplied credentials authenticated successfully.",
+  "context_for_next_testing_agent": "Regime-Lab is idle and no TEST_* analyses remain. The exact calibration E2E completed successfully, and both reactive and ema regression analyses reached done. UI default calibration grid (24 combinations) was exercised with BTCUSDT, 1h, 30 days to keep runtime bounded; table, best summary, apply state, detector=kombi, applied threshold, and success toast all passed. Reproduce the remaining bug by opening any saved Kombi analysis and reading the first summary line under regime-analysis-detail.",
+  "rca_of_the_issue": "In RegimeLab.js AnalysisDetail around the engine summary conditional, detector 'ema' has its own branch and detector 'regression' has another, while every other value enters the reactive copy. Since 'kombi' was added without a dedicated branch, a correctly persisted Kombi model is presented as reactive. Backend data and labels are correct; only the frontend summary branching is wrong."
+}

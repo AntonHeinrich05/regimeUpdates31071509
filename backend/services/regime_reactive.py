@@ -117,8 +117,12 @@ def _merged_last(leg_labs, leg_spans, max_legs: int = 80,
 
 
 def detect(f: Dict, cfg: Dict) -> Dict:
-    if str(cfg.get("detector") or "").lower() == "ema":
+    det = str(cfg.get("detector") or "").lower()
+    if det == "ema":
         return _detect_ema(f, cfg)
+    if det == "kombi":
+        from services.regime_kombi import detect_kombi
+        return detect_kombi(f, cfg)
     return _detect_reactive(f, cfg)
 
 

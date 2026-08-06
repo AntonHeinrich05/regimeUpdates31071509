@@ -126,6 +126,16 @@ DEFAULT_CONFIG: Dict = {
     "ema_regime_thr": 0.18,           # Steigung >= x * Tagesvola => Trend
     "ema_regime_smooth_days": 1.0,    # Fenster für die Steigungs-Messung
     "ema_regime_persist_days": 1.0,   # Live-Wechsel erst nach x Tagen stabil
+    # --- Detektor "kombi": EMA-Steigung + Umkehrpunkte als Beschleuniger ---
+    # (Etappe 1) Basis = EMA-Steigung; bestätigte Umkehrpunkte schalten einen
+    # Wechsel, den die EMA bereits sieht, sofort (nur Beschleunigung).
+    # Trend-Dominanz: Seitwärts-Einschübe bis x Tage bleiben Teil des Trends.
+    "kombi_ema_days": 14.0,           # EMA-Periode (Tage)
+    "kombi_thr": 0.18,                # Trend-Schwelle: Steigung >= x * Tagesvola
+    "kombi_slope_days": 5.0,          # Steigungs-Fenster (Tage)
+    "kombi_persist_days": 1.0,        # Live-Wechsel erst nach x Tagen stabil
+    "kombi_dominance_days": 3.0,      # Trend-Dominanz: max. Seitwärts-Tage im Trend
+    "kombi_pivot_accel": True,        # Umkehrpunkte beschleunigen Übergänge
     # --- Trend (Multi-Timeframe-Regression) ---
     "horizons_days": [5, 10, 20, 50, 100],
     "horizon_weights": None,          # None = längere Horizonte leicht höher gewichtet
@@ -190,7 +200,9 @@ CONFIG_META = [
      "Seitwärts wenn der Kurs nicht mehr vorankommt – reaktive Bestätigung statt "
      "Prediction. ema = Regime folgt der Steigung EINER EMA (z.B. 9 Tage): "
      "einfach, glatt, intuitiv – Final nutzt die zentrierte (lag-freie) "
-     "Steigung, Live die kausale. regression = alte statistische Trend-Erkennung."),
+     "Steigung, Live die kausale. kombi = EMA-Steigung als Basis PLUS "
+     "Umkehrpunkte als Beschleuniger und Trend-Dominanz (Mini-Seitwärtsphasen "
+     "bleiben Teil des Trends). regression = alte statistische Trend-Erkennung."),
     ("ema_regime_days", "EMA-Regime: Periode (Tage)", "Nur Detektor 'ema': "
      "diese EMA bestimmt das Regime. 14 = Standard (ruhig, beste Holdout-"
      "Trefferquote im Test), 9 oder 5 = feiner fürs Daytrading (mehr Wechsel, "
@@ -205,6 +217,27 @@ CONFIG_META = [
      "Detektor 'ema': die Live-Sicht übernimmt einen Wechsel erst, wenn er so "
      "viele Tage stabil anliegt (Anti-Flicker / Bestätigungszeit, bis 30 Tage). "
      "Höher = ruhigere Live-Prediction, aber späteres Umschalten."),
+    ("kombi_ema_days", "Kombi: EMA-Periode (Tage)", "Nur Detektor 'kombi': "
+     "diese EMA bestimmt das Regime (Steigung relativ zur Tagesvola). "
+     "14 = Standard für das 5-15-Tage-Phasenziel, 9 = feiner/reaktiver."),
+    ("kombi_thr", "Kombi: Trend-Schwelle (x Vola)", "Nur Detektor 'kombi': "
+     "EMA-Steigung pro Tag >= x * Tagesvola => Auf-/Abwärtstrend; zurück zu "
+     "Seitwärts erst unter der Hälfte (Hysterese). Standard 0.18."),
+    ("kombi_slope_days", "Kombi: Steigungs-Fenster (Tage)", "Nur Detektor "
+     "'kombi': über so viele Tage wird die EMA-Steigung gemessen. Kleiner = "
+     "reaktiver, größer = glatter. Standard 5."),
+    ("kombi_persist_days", "Kombi: Live-Stabilität (Tage)", "Nur Detektor "
+     "'kombi': die Live-Sicht übernimmt einen Wechsel erst, wenn er so viele "
+     "Tage stabil anliegt – außer ein bestätigter Umkehrpunkt beschleunigt "
+     "ihn (dann sofort)."),
+    ("kombi_dominance_days", "Kombi: Trend-Dominanz (Tage)", "Nur Detektor "
+     "'kombi': Seitwärts-Einschübe bis zu dieser Länge INNERHALB eines Trends "
+     "bleiben Teil des Trends (live überbrückt, final absorbiert). Filtert "
+     "Mini-Seitwärtsphasen im übergeordneten Trend heraus. Standard 3."),
+    ("kombi_pivot_accel", "Kombi: Umkehrpunkte beschleunigen", "Nur Detektor "
+     "'kombi': ein bestätigter Hoch-/Tiefpunkt (ATR-ZigZag) schaltet einen "
+     "Wechsel, den die EMA-Steigung bereits anzeigt, SOFORT – er erzeugt nie "
+     "eigenständig ein Regime (nur Beschleunigung, kein neues Signal)."),
     ("rev_atr_mult", "Umkehr-Schwelle (x ATR)", "Ein Hoch-/Tiefpunkt gilt als "
      "Umkehrpunkt, wenn der Kurs um dieses ATR-Vielfache dagegen läuft. "
      "Kleiner = mehr, kürzere Phasen."),
@@ -329,7 +362,10 @@ _grp("Umkehrpunkte (Detektor 'reactive')", ["reactive"],
 _grp("EMA-Regime (Detektor 'ema')", ["ema"],
      "ema_regime_days", "ema_regime_thr", "ema_regime_smooth_days",
      "ema_regime_persist_days")
-_grp("Phasen-Glättung", ["reactive", "ema"], "min_phase_days")
+_grp("Kombi-Detektor (EMA + Umkehrpunkte)", ["kombi"],
+     "kombi_ema_days", "kombi_thr", "kombi_slope_days", "kombi_persist_days",
+     "kombi_dominance_days", "kombi_pivot_accel")
+_grp("Phasen-Glättung", ["reactive", "ema", "kombi"], "min_phase_days")
 _grp("EMA-Bestätigung (Live-Sicht)", ["reactive", "regression"],
      "use_ema_confirm", "ema_fast_days", "ema_mid_days", "ema_slow_days",
      "ema_slope_thr", "ema_persist_days")
@@ -557,11 +593,18 @@ def resolve_config(config: Optional[Dict], timeframe: str, n_bars: int = 10 ** 9
     cfg["vol_metric"] = "stdev" if str(cfg["vol_metric"]).lower() == "stdev" else "atr"
     # --- Reaktive Erkennung (Umkehrpunkte) ---
     det_in = str(cfg.get("detector") or "").lower()
-    cfg["detector"] = det_in if det_in in ("regression", "ema") else "reactive"
+    cfg["detector"] = (det_in if det_in in ("regression", "ema", "kombi")
+                       else "reactive")
     _f("ema_regime_days", 2.0, 100.0)
     _f("ema_regime_thr", 0.05, 1.0)
     _f("ema_regime_smooth_days", 0.25, 10.0)
     _f("ema_regime_persist_days", 0.0, 30.0)
+    _f("kombi_ema_days", 2.0, 100.0)
+    _f("kombi_thr", 0.05, 1.0)
+    _f("kombi_slope_days", 0.5, 20.0)
+    _f("kombi_persist_days", 0.0, 30.0)
+    _f("kombi_dominance_days", 0.0, 15.0)
+    cfg["kombi_pivot_accel"] = bool(cfg.get("kombi_pivot_accel", True))
     _f("rev_atr_mult", 0.5, 15.0)
     _f("rev_min_pct", 0.0, 10.0)
     _f("rev_max_pct", 1.0, 60.0)
@@ -1526,6 +1569,14 @@ def engine_defaults(mode: int = None) -> Dict:
 def summarize(model: Dict) -> str:
     cfg = model.get("config") or {}
     prof = cfg.get("adapt_applied")
+    if str(cfg.get("detector") or "reactive") == "kombi":
+        return (f"Engine v2 · {norm_mode(cfg.get('regime_mode', 9))}-Regime-Modus · "
+                f"Kombi-Detektor (EMA {cfg.get('kombi_ema_days', 14):g}d · Schwelle "
+                f"{cfg.get('kombi_thr', 0.18):g}×Vola · Fenster "
+                f"{cfg.get('kombi_slope_days', 5):g}d · Dominanz "
+                f"{cfg.get('kombi_dominance_days', 3):g}d)"
+                f"{f' (Profil {prof})' if prof else ''} · "
+                f"{len(model.get('regimes') or [])} Regime aktiv")
     if str(cfg.get("detector") or "reactive") != "regression":
         return (f"Engine v2 · {norm_mode(cfg.get('regime_mode', 9))}-Regime-Modus · "
                 f"Umkehrpunkt-Erkennung (reaktiv) · Schwelle "

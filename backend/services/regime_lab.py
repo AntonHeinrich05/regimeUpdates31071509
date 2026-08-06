@@ -556,6 +556,142 @@ async def run_ema_compare(job_id: str, body: Dict, db):
         job["phase"] = "Fehler"
 
 
+# ---------------- Kombi-Detektor: Auto-Kalibrierung ----------------
+async def run_kombi_calibrate(job_id: str, body: Dict, db):
+    """Auto-Kalibrierung für den Detektor 'kombi': Grid-Suche über die
+    Trend-Schwelle (kombi_thr) und das Steigungs-Fenster (kombi_slope_days).
+    Ziel: mittlere FINAL-Phasendauer im Zielband (Default 5-15 Tage) bei
+    maximaler Holdout-Trefferquote (Live=Final, kein Lookahead)."""
+    job = JOBS[job_id]
+    try:
+        symbols = body.get("symbols") or []
+        timeframe = body.get("timeframe") or "15m"
+        days = int(min(max(int(body.get("days") or 360), 30), 5500))
+        train_pct = float(min(max(float(body.get("train_pct") or 75), 50), 95))
+        t_lo = float(body.get("target_min_days") or 5.0)
+        t_hi = max(float(body.get("target_max_days") or 15.0), t_lo + 1.0)
+        thr_grid = sorted({round(float(x), 3) for x in
+                           (body.get("thr_grid")
+                            or [0.10, 0.14, 0.18, 0.22, 0.26, 0.30])
+                           if 0.05 <= float(x) <= 1.0})[:10]
+        slope_grid = sorted({round(float(x), 2) for x in
+                             (body.get("slope_grid") or [2, 3, 5, 7])
+                             if 0.5 <= float(x) <= 20})[:8]
+        if not thr_grid or not slope_grid:
+            raise RuntimeError("Mindestens je 1 Wert für Schwelle und Fenster angeben")
+        engine_config = dict(body.get("engine_config") or {})
+        engine_config["detector"] = "kombi"
+        conf_min = float(engine_config.get("confidence_min") or 0.55)
+        min_hold = float(engine_config.get("min_hold_days") or 0)
+
+        histories = await fetch_histories(symbols, days, timeframe, job)
+        if not histories:
+            raise RuntimeError("Zu wenig Daten für diesen Timeframe/Zeitraum")
+        bpd = rg.bars_per_day(timeframe)
+        bounds, train_hist = {}, {}
+        for sym, candles in histories.items():
+            cut = min(max(int(len(candles) * train_pct / 100.0), 100), len(candles))
+            train_hist[sym] = candles[:cut]
+            bounds[sym] = (int(candles[cut - 1]["timestamp"])
+                           if cut < len(candles) else None)
+
+        combos = [(t, s) for t in thr_grid for s in slope_grid]
+        rows = []
+        for ci, (thr, slope) in enumerate(combos):
+            if job.get("cancel"):
+                raise JobCancelled()
+            job["phase"] = f"Schwelle {thr:g} · Fenster {slope:g}d ({ci + 1}/{len(combos)})"
+            job["progress"] = 10 + round(ci / len(combos) * 85)
+            ec = {**engine_config, "kombi_thr": thr, "kombi_slope_days": slope}
+            model = await asyncio.to_thread(
+                rg.detect_regimes, train_hist, timeframe, 5, 3.0, 5.0,
+                engine="v2", engine_config=ec)
+            if not model:
+                rows.append({"thr": thr, "slope_days": slope,
+                             "error": "Modell fehlgeschlagen"})
+                continue
+            agg = {"direction_pct": [], "holdout_direction_pct": [],
+                   "trend_hit_pct": [], "avg_final_days": [],
+                   "avg_live_days": [], "switches_final": 0,
+                   "switches_live": 0}
+            for sym, candles in histories.items():
+                if job.get("cancel"):
+                    raise JobCancelled()
+                _labels, entry = await asyncio.to_thread(
+                    _symbol_payload, model, candles, timeframe,
+                    conf_min, min_hold, False, bounds.get(sym))
+                la = entry.get("live_agreement") or {}
+                for k in ("direction_pct", "holdout_direction_pct", "trend_hit_pct"):
+                    if la.get(k) is not None:
+                        agg[k].append(la[k])
+                segs = entry.get("segments") or []
+                lsegs = entry.get("live_segments") or []
+                if segs:
+                    agg["avg_final_days"].append(
+                        sum(s["bars"] for s in segs) / len(segs) / max(bpd, 1e-9))
+                if lsegs:
+                    agg["avg_live_days"].append(
+                        sum(s["bars"] for s in lsegs) / len(lsegs) / max(bpd, 1e-9))
+                agg["switches_final"] += max(len(segs) - 1, 0)
+                agg["switches_live"] += max(len(lsegs) - 1, 0)
+            mean = lambda xs: (sum(xs) / len(xs)) if xs else None  # noqa: E731
+            dur = mean(agg["avg_final_days"])
+            hold = mean(agg["holdout_direction_pct"])
+            # Score: Holdout-Trefferquote minus Strafe je Tag außerhalb des
+            # 5-15-Tage-Zielbands (Phasendauer hat Priorität, dann Treffer).
+            if dur is None:
+                out_band, score = None, None
+            else:
+                out_band = max(0.0, t_lo - dur) + max(0.0, dur - t_hi)
+                score = (hold or 0.0) - 4.0 * out_band
+            rnd = lambda v, d=1: round(v, d) if v is not None else None  # noqa: E731
+            rows.append({"thr": thr, "slope_days": slope,
+                         "direction_pct": rnd(mean(agg["direction_pct"])),
+                         "holdout_direction_pct": rnd(hold),
+                         "trend_hit_pct": rnd(mean(agg["trend_hit_pct"])),
+                         "avg_final_segment_days": rnd(dur),
+                         "avg_live_segment_days": rnd(mean(agg["avg_live_days"])),
+                         "switches_final": agg["switches_final"],
+                         "switches_live": agg["switches_live"],
+                         "in_target": (dur is not None and t_lo <= dur <= t_hi),
+                         "score": rnd(score, 2)})
+        scored = [r for r in rows if r.get("score") is not None]
+        scored.sort(key=lambda r: r["score"], reverse=True)
+        best = scored[0] if scored else None
+        best_config = None
+        if best:
+            best_config = {**dict(body.get("engine_config") or {}),
+                           "detector": "kombi", "kombi_thr": best["thr"],
+                           "kombi_slope_days": best["slope_days"]}
+        result = {"kind": "kombi_calibrate",
+                  "rows": scored[:40] + [r for r in rows if r.get("score") is None],
+                  "best": best, "best_config": best_config,
+                  "target_min_days": t_lo, "target_max_days": t_hi,
+                  "symbols": list(histories.keys()), "timeframe": timeframe,
+                  "days": days, "train_pct": train_pct,
+                  "combos": len(combos),
+                  "created_at": datetime.now(timezone.utc).isoformat()}
+        if db is not None:
+            try:
+                await db.regime_lab_runs.replace_one(
+                    {"id": job_id}, {"id": job_id, "result": result,
+                                     "created_at": result["created_at"]}, upsert=True)
+            except Exception as e:  # noqa: BLE001
+                logger.warning(f"kombi_calibrate persist failed: {e}")
+        job["result"] = result
+        job["status"] = "done"
+        job["progress"] = 100
+        job["phase"] = "Fertig"
+    except JobCancelled:
+        job["status"] = "cancelled"
+        job["phase"] = "Abgebrochen"
+    except Exception as e:  # noqa: BLE001
+        logger.exception(f"kombi calibrate {job_id} failed")
+        job["status"] = "error"
+        job["error"] = str(e)[:300]
+        job["phase"] = "Fehler"
+
+
 # ---------------- Wissenschaftliche Kalibrierung ----------------
 async def run_calibration(job_id: str, body: Dict, db):
     """Kalibrierungs-Job: Referenz-Regime (zentriert/HMM) berechnen und die
