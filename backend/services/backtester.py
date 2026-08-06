@@ -244,6 +244,12 @@ def simulate_pair(strategy, candles: List[Dict], symbol: str, settings: Dict,
     ps_lock = max(0.0, min(float(cfg.get("profit_lock_pct", 50.0)), 95.0)) / 100
     require_all = bool(cfg.get("require_all_rules", False))
     session_check = make_session_checker(cfg.get("sessions"))
+    # Richtungs-Bias (Regime-Strategie-Suche): nur diese Seiten handeln.
+    # None/leer = beide Seiten erlaubt (Standard, unverändertes Verhalten).
+    allowed_sides = cfg.get("allowed_sides") or None
+    if allowed_sides:
+        allowed_sides = {str(s).upper() for s in allowed_sides
+                         if str(s).upper() in ("LONG", "SHORT")} or None
 
     trades: List[Dict] = []
     open_t: Optional[Dict] = None
@@ -397,6 +403,8 @@ def simulate_pair(strategy, candles: List[Dict], symbol: str, settings: Dict,
                 except Exception:
                     sig = None
             if sig and sig.get("type") in ("LONG", "SHORT"):
+                if allowed_sides and sig["type"] not in allowed_sides:
+                    continue
                 if sig.get("signal_class") == "PRE_SIGNAL" and not cfg.get("trade_pre_signals"):
                     continue
                 if require_all and sig.get("rules_total") \

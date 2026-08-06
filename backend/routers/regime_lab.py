@@ -257,6 +257,22 @@ async def get_analysis(aid: str):
     return {"analysis": _clean(doc)}
 
 
+@router.get("/api/regime-lab/{aid}/transitions")
+async def get_transitions(aid: str, scope: str = "combined",
+                          symbol: str = None, view: str = "final"):
+    """Regime-Übergangs-Matrix (Etappe 2): historische Übergangs-
+    Wahrscheinlichkeiten zwischen den Regimen dieser Analyse – je Regime und
+    auf Richtungs-Ebene (z.B. 'was folgt auf Seitwärts?'). view=final|live."""
+    if scope not in ("combined", "per_coin"):
+        raise HTTPException(status_code=400, detail="scope muss combined|per_coin sein")
+    if view not in ("final", "live"):
+        raise HTTPException(status_code=400, detail="view muss final|live sein")
+    if scope == "per_coin" and not symbol:
+        raise HTTPException(status_code=400, detail="symbol erforderlich bei scope=per_coin")
+    doc = await _get_doc(aid)
+    return lab.transition_matrix(_clean(doc), scope, symbol, view)
+
+
 @router.delete("/api/regime-lab/{aid}")
 async def delete_analysis(aid: str, _: bool = Depends(require_admin)):
     res = await state.db.regime_analyses.delete_one({"id": aid})
@@ -301,7 +317,7 @@ async def start_regime_optimize(aid: str, body: Dict, _: bool = Depends(require_
               ("analysis_id", "scope", "symbol", "regime_id", "mode",
                "strategy_id", "timeframe", "objective", "iterations",
                "min_trades", "max_rules", "optimize_strategy_params",
-               "strategy_param_keys", "include_flag_params")}
+               "strategy_param_keys", "include_flag_params", "direction_bias")}
     params["execution"] = execution
     if execution == "local":
         _check_local_available()

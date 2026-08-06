@@ -295,6 +295,135 @@ function KombiAutoCalibrate({ selCoins, timeframe, days, trainPct, engineConfig,
   );
 }
 
+// ---------------- Regime-Übergangs-Matrix (Etappe 2) ----------------
+function TransitionMatrix({ analysisId, scope, symbol, regimes, model }) {
+  const [open, setOpen] = useState(false);
+  const [view, setView] = useState('final');
+  const [data, setData] = useState(null);
+  const [err, setErr] = useState(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setData(null); setErr(null);
+    const q = new URLSearchParams({ scope, view });
+    if (symbol) q.set('symbol', symbol);
+    fetch(`${API_URL}/api/regime-lab/${analysisId}/transitions?${q}`)
+      .then(r => r.json().then(d => { if (!r.ok) throw new Error(d.detail || 'Fehler'); return d; }))
+      .then(setData)
+      .catch(e => setErr(String(e.message || e)));
+  }, [open, view, scope, symbol, analysisId]);
+
+  const DIR_COLORS = { 0: '#ff4757', 1: '#ffa502', 2: '#00e5a0' };
+  const cellOf = (rows, f, t) => rows.find(m => m.from === f && m.to === t);
+
+  const matrixTable = (rows, ids, labelOf, colorOf, testid) => (
+    <table className="rl-compare-table" data-testid={testid}
+      style={{ borderCollapse: 'collapse', fontSize: 12, marginTop: 4 }}>
+      <thead>
+        <tr style={{ textAlign: 'left', opacity: 0.7 }}>
+          <th style={{ padding: '3px 10px 3px 0' }}>Von ↓ / Nach →</th>
+          {ids.map(t => (
+            <th key={t} style={{ padding: '3px 10px' }}>
+              <span className="rl-dot" style={{ background: colorOf(t), marginRight: 4 }} />
+              {labelOf(t)}
+            </th>
+          ))}
+          <th style={{ padding: '3px 10px' }} title="Anzahl Übergänge aus diesem Regime · Ø Dauer der Phase vor dem Wechsel">Kontext</th>
+        </tr>
+      </thead>
+      <tbody>
+        {ids.map(f => {
+          const fromRows = rows.filter(m => m.from === f);
+          if (!fromRows.length) return null;
+          const tot = fromRows.reduce((a, m) => a + m.count, 0);
+          return (
+            <tr key={f} style={data.last
+              && ((rows === data.direction_matrix && data.last.direction === f)
+                || (rows === data.matrix && data.last.regime === f))
+              ? { background: 'rgba(179,136,255,0.10)' } : undefined}>
+              <td style={{ padding: '3px 10px 3px 0', whiteSpace: 'nowrap' }}>
+                <span className="rl-dot" style={{ background: colorOf(f), marginRight: 4 }} />
+                <b>{labelOf(f)}</b>
+              </td>
+              {ids.map(t => {
+                const c = cellOf(fromRows, f, t);
+                return (
+                  <td key={t} style={{ padding: '3px 10px', whiteSpace: 'nowrap' }}
+                    title={c ? `${c.count}× · Ø Dauer davor ${fmt(c.avg_from_days, 1)}d · Ø Dauer danach ${fmt(c.avg_to_days, 1)}d` : 'kein Übergang beobachtet'}>
+                    {c ? <><b>{fmt(c.prob_pct, 0)}%</b> <span style={{ opacity: 0.6 }}>({c.count})</span></> : '–'}
+                  </td>
+                );
+              })}
+              <td style={{ padding: '3px 10px', whiteSpace: 'nowrap', opacity: 0.75 }}>
+                {tot}× · Ø {(() => {
+                  const pf = (rows === data.matrix ? data.per_from : data.direction_per_from) || [];
+                  const e = pf.find(p => p.from === f);
+                  return e ? `${fmt(e.avg_days, 1)}d` : '–';
+                })()}
+              </td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+
+  return (
+    <div data-testid="regime-transition-matrix">
+      <div className="opt-setup" style={{ alignItems: 'center', marginTop: 6 }}>
+        <button className="opt-chip" onClick={() => setOpen(!open)}
+          data-testid="transition-matrix-toggle"
+          title="Historische Übergangs-Wahrscheinlichkeiten zwischen den Regimen dieser Analyse: was folgt z.B. auf Seitwärts – und wie lange dauerten die Phasen davor/danach?">
+          {open ? '▾' : '▸'} Übergangs-Matrix
+        </button>
+        {open && (
+          <>
+            <button className={`opt-chip ${view === 'final' ? 'on' : ''}`}
+              onClick={() => setView('final')} data-testid="transition-matrix-view-final"
+              title="Rückwirkend korrigierte Final-Phasen (die 'wahren' Abschnitte)">Final</button>
+            <button className={`opt-chip ${view === 'live' ? 'on' : ''}`}
+              onClick={() => setView('live')} data-testid="transition-matrix-view-live"
+              title="Kausale Live-Abschnitte (ohne Lookahead) – so hätte man es live erlebt">Live</button>
+          </>
+        )}
+      </div>
+      {open && err && <span className="opt-small" style={{ color: '#e66' }}>{err}</span>}
+      {open && !data && !err && <span className="opt-small">Lade Übergänge…</span>}
+      {open && data && (
+        <div style={{ overflowX: 'auto' }}>
+          {data.last && (
+            <div className="opt-small" style={{ marginTop: 4 }} data-testid="transition-matrix-last">
+              Aktuelle Phase: <b>{data.last.label}</b> seit <b>{fmt(data.last.days, 1)}d</b>
+              {' '}– die markierte Zeile zeigt, was darauf historisch folgte.
+            </div>
+          )}
+          <div className="opt-small" style={{ marginTop: 6, fontWeight: 700, letterSpacing: 0.4 }}>
+            RICHTUNGS-EBENE (AUF / SEITWÄRTS / AB)
+          </div>
+          {matrixTable(data.direction_matrix || [],
+            [...new Set((data.direction_matrix || []).flatMap(m => [m.from, m.to]))].sort(),
+            (d) => (data.direction_labels || {})[d] || d,
+            (d) => DIR_COLORS[d] || '#888',
+            'transition-matrix-direction')}
+          <div className="opt-small" style={{ marginTop: 8, fontWeight: 700, letterSpacing: 0.4 }}>
+            JE REGIME ({data.total_transitions} ÜBERGÄNGE)
+          </div>
+          {matrixTable(data.matrix || [],
+            (data.regimes || []).map(r => r.id),
+            (id) => (data.regimes || []).find(r => r.id === id)?.label || `#${id}`,
+            (id) => regimeColor(id, regimes, model),
+            'transition-matrix-regimes')}
+          <div className="opt-small" style={{ marginTop: 4, opacity: 0.7 }}>
+            Lesart: Zeile = aktuelles Regime, Spalte = nächstes Regime, Zelle = Anteil
+            der historischen Übergänge (Anzahl). Kontext = Übergänge gesamt · Ø Phasendauer
+            vor dem Wechsel. {view === 'live' ? 'Live-Abschnitte (kausal, ohne Lookahead).' : 'Final-Phasen (rückwirkend korrigiert).'}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 const M = ({ m }) => m ? (
   <span className="opt-small">
     PnL <b className={m.pnl >= 0 ? 'pos' : 'neg'}>{fmt(m.pnl)}</b> · WR <b>{fmt(m.win_rate, 1)}%</b> ·
@@ -613,6 +742,13 @@ function AnalysisDetail({ analysis, strategies, jobBlocked, execution, onChanged
               ? ` · EMA-Steigungs-Regime (EMA ${fmt(model?.config?.ema_regime_days ?? 9, 0)} Tage`
                 + `, Schwelle ${model?.config?.ema_regime_thr ?? 0.18}×Vola)`
                 + ` · Mini-Phasen-Filter ${model?.config?.min_phase_days ? `${fmt(model.config.min_phase_days, 1)}d` : 'auto'}`
+              : (model?.config?.detector || 'reactive') === 'kombi'
+              ? ` · Kombi-Detektor (EMA ${fmt(model?.config?.kombi_ema_days ?? 14, 0)} Tage`
+                + `, Schwelle ${model?.config?.kombi_thr ?? 0.18}×Vola`
+                + `, Fenster ${fmt(model?.config?.kombi_slope_days ?? 5, 0)}d`
+                + `, Trend-Dominanz ${fmt(model?.config?.kombi_dominance_days ?? 3, 0)}d`
+                + `${model?.config?.kombi_pivot_accel === false ? ', ohne' : ', mit'} Umkehrpunkt-Beschleuniger)`
+                + ` · Mini-Phasen-Filter ${model?.config?.min_phase_days ? `${fmt(model.config.min_phase_days, 1)}d` : 'auto'}`
               : (model?.config?.detector || 'reactive') !== 'regression'
               ? ` · Umkehrpunkt-Erkennung (reaktiv) · Umkehr-Schwelle ${model?.config?.rev_atr_mult ?? 3}×ATR`
                 + ` · Persistenz ${model?.config?.persist_candles ?? 3} Kerzen`
@@ -735,6 +871,8 @@ function AnalysisDetail({ analysis, strategies, jobBlocked, execution, onChanged
           ))}
         </div>
       )}
+      <TransitionMatrix analysisId={analysis.id} scope={scope} symbol={symbol}
+        regimes={regimes} model={model} />
       {isCombined
         ? (analysis.symbols || []).map(sym => (
           <RegimeChart key={sym} title={sym.replace('USDT', '')}

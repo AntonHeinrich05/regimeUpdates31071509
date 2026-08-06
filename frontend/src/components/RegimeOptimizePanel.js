@@ -70,6 +70,7 @@ export default function RegimeOptimizePanel({ analysisId, scope, symbol, regime,
   const [assigning, setAssigning] = useState(null);
   const [optStratParams, setOptStratParams] = useState(false);
   const [deepTest, setDeepTest] = useState(false);
+  const [directionBias, setDirectionBias] = useState('auto');
   const pollRef = useRef(null);
 
   useEffect(() => () => clearInterval(pollRef.current), []);
@@ -92,6 +93,7 @@ export default function RegimeOptimizePanel({ analysisId, scope, symbol, regime,
           optimize_strategy_params: mode === 'params' ? optStratParams : undefined,
           deep_test: mode !== 'params' ? deepTest : undefined,
           optimize: optFlags, timeframe: tf,
+          direction_bias: directionBias,
           regime_walk_forward: regimeWf, regime_train_pct: regimeTrainPct,
           execution,
         }),
@@ -193,6 +195,17 @@ export default function RegimeOptimizePanel({ analysisId, scope, symbol, regime,
             {TIMEFRAMES.map(t => <option key={t.v} value={t.v}>{t.l}{t.v === analysisTf ? ' (Analyse)' : ''}</option>)}
           </select>
         </label>
+        <label className="opt-field"
+          title="Richtungs-Bias (Etappe 3): auto = Aufwärts-Regime handelt nur Longs, Abwärts-Regime nur Shorts, Seitwärts beides. Der Bias wandert mit in die dynamische Strategie (Walk-Forward/Live).">
+          Richtung
+          <select value={directionBias} onChange={e => setDirectionBias(e.target.value)}
+            data-testid={`regime-opt-bias-${regime.id}`}>
+            <option value="auto">Auto (Regime-Richtung)</option>
+            <option value="off">Beide Seiten (kein Bias)</option>
+            <option value="long">Nur Longs</option>
+            <option value="short">Nur Shorts</option>
+          </select>
+        </label>
         <label className="opt-field">Ziel
           <select value={objective} onChange={e => setObjective(e.target.value)} data-testid={`regime-opt-objective-${regime.id}`}>
             <option value="combo">Kombi (PnL × Winrate)</option>
@@ -281,6 +294,17 @@ export default function RegimeOptimizePanel({ analysisId, scope, symbol, regime,
             Bewertet auf <b>{result.segments_info?.segments}</b> Abschnitten ·{' '}
             <b>{result.segments_info?.days}</b> Tage in dieser Phase ({result.symbols?.join(', ')})
             {result.regime_walk_forward && ' · Walk-Forward innerhalb der Phase aktiv'}
+            {result.direction_bias?.allowed_sides && (
+              <span data-testid={`regime-opt-bias-out-${regime.id}`}>
+                {' '}· Richtungs-Bias: <b>{result.direction_bias.allowed_sides.join('+') === 'LONG' ? 'nur Longs' : 'nur Shorts'}</b>
+              </span>
+            )}
+            {result.direction_bias && !result.direction_bias.allowed_sides
+              && result.direction_bias.mode === 'auto' && (
+              <span data-testid={`regime-opt-bias-out-${regime.id}`}>
+                {' '}· Richtungs-Bias: <b>beide Seiten</b> (Seitwärts-Regime)
+              </span>
+            )}
           </div>
           {result.discovery && (
             <div className="opt-small" style={{ marginBottom: 6 }}>

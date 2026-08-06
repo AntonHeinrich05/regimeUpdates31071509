@@ -743,6 +743,105 @@ async def run_calibration(job_id: str, body: Dict, db):
         job["phase"] = "Fehler"
 
 
+# ---------------- Regime-Übergangs-Matrix (Etappe 2) ----------------
+def transition_matrix(doc: Dict, scope: str, symbol: Optional[str],
+                      view: str) -> Dict:
+    """Historische Übergangs-Wahrscheinlichkeiten zwischen Regimen aus den
+    gespeicherten Abschnitten einer Analyse. view='final' nutzt die
+    pivot-korrigierten Final-Abschnitte, view='live' die kausalen
+    Live-Abschnitte (ohne Lookahead). Übergänge werden je Coin gezählt
+    (nie über Coin-Grenzen verkettet)."""
+    bpd = max(rg.bars_per_day(doc.get("timeframe") or "1h"), 1e-9)
+    mode = eng.norm_mode(((doc.get("settings") or {}).get("regime_mode"))
+                         or eng.DEFAULT_REGIME_MODE)
+    key = "live_segments" if view == "live" else "segments"
+    seg_lists: List[List[Dict]] = []
+    if scope == "per_coin":
+        entry = (doc.get("per_coin") or {}).get(symbol) or {}
+        segs = entry.get(key) or entry.get("segments") or []
+        if segs:
+            seg_lists.append(segs)
+    else:
+        per_symbol = ((doc.get("combined") or {}).get("per_symbol")) or {}
+        syms = [symbol] if symbol else sorted(per_symbol.keys())
+        for s in syms:
+            entry = per_symbol.get(s) or {}
+            segs = entry.get(key) or entry.get("segments") or []
+            if segs:
+                seg_lists.append(segs)
+
+    def _count(lists: List[List[Dict]]) -> Dict:
+        cells: Dict = {}
+        from_tot: Dict = {}
+        for segs in lists:
+            for a, b in zip(segs, segs[1:]):
+                fk, tk = int(a["regime"]), int(b["regime"])
+                c = cells.setdefault((fk, tk),
+                                     {"count": 0, "from_days": [], "to_days": []})
+                c["count"] += 1
+                c["from_days"].append(a["bars"] / bpd)
+                c["to_days"].append(b["bars"] / bpd)
+                ft = from_tot.setdefault(fk, {"total": 0, "days": []})
+                ft["total"] += 1
+                ft["days"].append(a["bars"] / bpd)
+        mean = lambda xs: round(sum(xs) / len(xs), 1) if xs else None  # noqa: E731
+        matrix = [{"from": fk, "to": tk, "count": c["count"],
+                   "prob_pct": round(c["count"] / from_tot[fk]["total"] * 100, 1),
+                   "avg_from_days": mean(c["from_days"]),
+                   "avg_to_days": mean(c["to_days"])}
+                  for (fk, tk), c in sorted(cells.items())]
+        per_from = [{"from": fk, "total": v["total"],
+                     "avg_days": mean(v["days"]),
+                     "top_next": max((m for m in matrix if m["from"] == fk),
+                                     key=lambda m: m["count"])["to"]}
+                    for fk, v in sorted(from_tot.items())]
+        return {"matrix": matrix, "per_from": per_from,
+                "total_transitions": sum(v["total"] for v in from_tot.values())}
+
+    full = _count(seg_lists)
+
+    # Richtungs-Ebene (Auf/Seitwärts/Ab): benachbarte Abschnitte gleicher
+    # Richtung zusammenfassen, dann Übergänge zählen – beantwortet direkt
+    # "was folgt historisch auf Seitwärts?".
+    dir_lists: List[List[Dict]] = []
+    for segs in seg_lists:
+        merged: List[Dict] = []
+        for s in segs:
+            d = eng.split_id(int(s["regime"]), mode)[0]
+            if merged and merged[-1]["regime"] == d:
+                merged[-1]["bars"] += int(s["bars"])
+            else:
+                merged.append({"regime": d, "bars": int(s["bars"])})
+        dir_lists.append(merged)
+    direction = _count(dir_lists)
+
+    # Kontext: aktuelles (= letztes) Regime, wenn genau EIN Coin betrachtet wird
+    last = None
+    if len(seg_lists) == 1 and seg_lists[0]:
+        seg = seg_lists[0][-1]
+        rid = int(seg["regime"])
+        last = {"regime": rid, "label": eng.regime_label(rid, mode),
+                "direction": eng.split_id(rid, mode)[0],
+                "days": round(seg["bars"] / bpd, 1)}
+
+    ids = sorted({m["from"] for m in full["matrix"]}
+                 | {m["to"] for m in full["matrix"]})
+    dir_labels = {0: "Abwärts", 1: "Seitwärts", 2: "Aufwärts"}
+    return {"scope": scope, "symbol": symbol, "view": view, "mode": mode,
+            "regimes": [{"id": r, "label": eng.regime_label(r, mode)}
+                        for r in ids],
+            "direction_labels": dir_labels,
+            **full,
+            "direction_matrix": direction["matrix"],
+            "direction_per_from": direction["per_from"],
+            "last": last,
+            "note": ("Übergänge aus den gespeicherten Abschnitten dieser "
+                     "Analyse – je Coin gezählt, nie über Coin-Grenzen. "
+                     "view=live nutzt die kausalen Live-Abschnitte "
+                     "(ohne Lookahead), view=final die rückwirkend "
+                     "korrigierten Phasen.")}
+
+
 # ---------------- Persistierung (auch für lokal berechnete Jobs) ----------------
 async def persist_analysis(db, doc: Dict):
     await db.regime_analyses.replace_one({"id": doc["id"]}, doc, upsert=True)

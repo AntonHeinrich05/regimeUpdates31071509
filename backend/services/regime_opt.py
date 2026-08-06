@@ -95,6 +95,23 @@ async def _build_regime_segments(doc: Dict, scope: str, symbol: str,
     return segments
 
 
+def allowed_sides_for(bias: str, regime_id: int, mode) -> List[str]:
+    """Richtungs-Bias (Etappe 3) -> erlaubte Trade-Seiten.
+    'auto' leitet aus der Regime-Richtung ab: Aufwärts -> nur Longs,
+    Abwärts -> nur Shorts, Seitwärts -> beide (None). 'long'/'short' = fest,
+    alles andere ('off') = None (unverändertes Verhalten)."""
+    from services import regime_engine as eng
+    b = str(bias or "off").lower()
+    if b == "long":
+        return ["LONG"]
+    if b == "short":
+        return ["SHORT"]
+    if b != "auto":
+        return None
+    d = eng.split_id(int(regime_id), eng.norm_mode(mode))[0]
+    return ["LONG"] if d == 2 else ["SHORT"] if d == 0 else None
+
+
 async def run_regime_optimizer(job_id: str, body: Dict, registry, settings: Dict,
                                default_cfg: Dict, db):
     """Discovery/Optimierung für EIN Regime einer gespeicherten Analyse."""
@@ -130,6 +147,18 @@ async def run_regime_optimizer(job_id: str, body: Dict, registry, settings: Dict
         for k in ("max_capital", "leverage", "fee_percent"):
             if body.get(k) is not None:
                 cfg[k] = body[k]
+        # --- Richtungs-Bias (Etappe 3): Aufwärts-Regime -> nur Longs,
+        # Abwärts-Regime -> nur Shorts, Seitwärts -> beide Seiten.
+        # 'off' (Default) = unverändertes Verhalten, 'auto' = aus der
+        # Regime-Richtung abgeleitet, 'long'/'short' = fest vorgegeben.
+        from services import regime_engine as eng
+        bias = str(body.get("direction_bias") or "off").lower()
+        mode_n = eng.norm_mode((model.get("config") or {}).get(
+            "regime_mode", model.get("regime_mode", eng.DEFAULT_REGIME_MODE)))
+        reg_dir = eng.split_id(regime_id, mode_n)[0]
+        allowed_sides = allowed_sides_for(bias, regime_id, mode_n)
+        if allowed_sides:
+            cfg["allowed_sides"] = allowed_sides
         trade_space = build_trade_space(body.get("optimize")
                                         or {"tpsl": True, "leverage": True})
 
@@ -280,6 +309,13 @@ async def run_regime_optimizer(job_id: str, body: Dict, registry, settings: Dict
             top5.sort(key=lambda e: (-(1 if e["validation_passed"] else 0),
                                      -e["score"]))
             top5 = top5[:5]
+            # Richtungs-Bias in die Trade-Parameter der Kandidaten schreiben –
+            # so wandert er über /assign automatisch in die dynamische
+            # Strategie (Walk-Forward + Live/Paper nutzen dieselben configs).
+            if allowed_sides:
+                for e in top5:
+                    e["trade_params"] = {**(e["trade_params"] or {}),
+                                         "allowed_sides": list(allowed_sides)}
 
         bpd = rg.bars_per_day(timeframe)
         result = {
@@ -287,6 +323,8 @@ async def run_regime_optimizer(job_id: str, body: Dict, registry, settings: Dict
             "scope": scope, "symbol": symbol, "regime_id": regime_id,
             "regime_label": reg_meta.get("label"), "mode": mode,
             "objective": objective, "min_trades": min_trades,
+            "direction_bias": {"mode": bias, "regime_direction": int(reg_dir),
+                               "allowed_sides": allowed_sides},
             "timeframe": timeframe, "timeframe_analysis": doc.get("timeframe"),
             "symbols": list(segments.keys()),
             "strategy_id": body.get("strategy_id") if mode == "params" else None,
