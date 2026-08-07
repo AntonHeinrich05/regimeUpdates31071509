@@ -1,0 +1,28 @@
+{
+  "summary": "Verified iter9 KI-improvements: (1) providers_health block in GET /api/ai/status contains all required keys (models/rate_limited/errors/last_call/fallback_active) - empty in dev without LLM keys as expected. (2) GET /api/ai/insights returns lessons/master_prompt/validation. (3) 14/14 unit tests pass (test_ai_fixes_iter2.py: 8, test_ai_lessons_merge.py: 6) including test_today_block_lists_signals_and_trades + test_today_block_without_activity (chat context fix). (4) 43/43 regression tests pass (position_watchdog + bugreport_fixes + live_close_fix + live_levels_and_cascade). (5) Frontend AITradingPanel opens via strategy-tab-ai_trader -> edit-strategy-params-btn (after Admin/admin login), renders 'KI TRADER' header cleanly, ai-health-badge and ai-limit-banner correctly NOT visible in dev (providers_health.rate_limited/errors empty), no panel-related JS errors in console. (6) Settings->Steuerung tab still shows control-watchdog-card + control-sync-card. (7) GET /api/autotrade/watchdog/status returns settings interval_sec=120, max_sl_retries=3 (reset via POST /config after finding leftover max_sl_retries=1 from previous iteration). No new bugs found. LLM-backed chat SSE not tested (no keys in dev - expected limitation, unit tests cover _today_activity_block logic).",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": [
+    "/app/backend/tests/test_ai_fixes_iter2.py",
+    "/app/backend/tests/test_ai_lessons_merge.py",
+    "/app/backend/tests/test_position_watchdog.py",
+    "/app/backend/tests/test_bugreport_fixes.py",
+    "/app/backend/tests/test_live_close_fix.py",
+    "/app/backend/tests/test_live_levels_and_cascade.py"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "providers_health payload nicely structured, all keys present even when empty - good defensive default.",
+    "dedupe_lessons never removes locked lessons (verified by test_dedupe_never_drops_locked_lessons) - correct.",
+    "_today_activity_block uses Europe/Berlin day boundary and appears after 'OFFENE POSITIONEN' in _context_brief - matches spec.",
+    "AITradingPanel: ai-health-badge and ai-limit-banner correctly gated on providers_health.rate_limited/errors non-empty."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "100% (14 iter2 unit + 43 regression = 57/57)", "frontend": "100% (panel opens, no errors, health-badge/limit-banner correctly hidden in dev)"},
+  "test_credentials": "Admin / admin",
+  "seed_data_creation": "none (today-activity-block covered by existing unit tests with FakeDB)",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "To open AITradingPanel: click strategy-tab-ai_trader then edit-strategy-params-btn - requires prior admin login (Admin/admin via settings-button). ai-health-badge/ai-limit-banner only appear when providers_health.rate_limited or .errors are non-empty (needs real LLM keys + failures to test live). Chat SSE endpoint returns warning without LLM keys - not a bug. Watchdog default: interval_sec=120, max_sl_retries=3, fallback_sl_percent=2.0. Note: previous test iteration left max_sl_retries=1 in DB; this iteration reset it via POST /api/autotrade/watchdog/config.",
+  "rca of the issue": "N/A"
+}

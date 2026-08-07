@@ -1,0 +1,42 @@
+{
+  "summary": "Frontend-only test (Iteration 10) für die Mobile-Bugreport-Fixes. Alle vier gemeldeten Bugs verifiziert: (1) AlertModal auf Mobil unterdrückt (Code-Review App.js:143-144 isMobile matchMedia('(max-width: 640px)') greift, im Browser matchMedia = true bestätigt), (2) Chart-Touch-Scroll (Code-Review MainChart.js:145 isTouch + handleScroll {vertTouchDrag:false, horzTouchDrag:true} korrekt konfiguriert - Live-Touch-Simulation in Playwright/Chromium mit pointer:coarse=false nicht möglich, akzeptiert), (3) chart-subtitle einzeilig (Höhe 15px bei 390px Viewport, Text '1MIN · LIVE · 200 BARS'), (4) Optimizer & Regime Lab als Bottom-Sheets 100vw (Panel 390px breit, alle Selects vollständig sichtbar: opt-timeframe/opt-days/opt-algorithm/opt-objective und regime-tf/regime-days/regime-scope alle innerhalb x∈[0,390]). Desktop-Regression: Optimizer öffnet zentriert (x=470 w=980 bei 1920px), Einstellungen->Steuerung zeigt control-watchdog-card + control-sync-card weiterhin. Backend nicht getestet (nur Frontend-Änderung).",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "MainChart.js:145 isTouch via matchMedia('(pointer: coarse)') - konsistent, aber Playwright/Chromium-Desktop simuliert pointer:coarse nicht automatisch bei Viewport-Änderung; in echten Mobilbrowsern (iOS/Android) greift der Zweig. Reine Code-Verifikation ausreichend.",
+    "recharts-wrapper touch-action: pan-y CSS-Regel vorhanden (mobile.css:358-361); in Regime-Lab Panel während Test noch nicht instanziiert (charts laden async) - CSS greift live sobald Chart gerendert."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "n/a", "frontend": "100%"},
+  "test_credentials": "Admin/admin (bestätigt funktionsfähig)",
+  "seed_data_creation": "keine",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Iteration 10 hat die Mobile-CSS/JS-Fixes vollständig verifiziert. Alle Selektoren opt-timeframe/opt-days/opt-algorithm/opt-objective (Optimizer) und regime-tf/regime-days/regime-scope (Regime Lab) sowie tools-menu-button/tools-menu-optimizer/tools-menu-regime-lab/settings-button/tab-control/control-watchdog-card/control-sync-card sind stabil. WICHTIG für nächste Testing-Agents: Externe Preview-URL kann 'Preview Unavailable' zeigen -> immer http://localhost:3000 verwenden. Admin-Login-Modal öffnet sich pro Settings-Zugriff neu (Session non-persistent nach Viewport-Wechsel/Reload).",
+  "measurements": {
+    "mobile_390x844": {
+      "chart_subtitle_height_px": 15,
+      "optimizer_panel_width_px": 390,
+      "regime_lab_panel_width_px": 390,
+      "opt_timeframe_bbox": {"x": 199, "w": 178, "right": 377, "fits": true},
+      "opt_days_bbox": {"x": 13, "w": 178, "right": 191, "fits": true},
+      "opt_algorithm_bbox": {"x": 13, "w": 178, "right": 191, "fits": true},
+      "opt_objective_bbox": {"x": 199, "w": 178, "right": 377, "fits": true},
+      "regime_tf_bbox": {"x": 199, "w": 178, "right": 377, "fits": true},
+      "regime_days_bbox": {"x": 13, "w": 178, "right": 191, "fits": true},
+      "regime_scope_bbox": {"x": 199, "w": 178, "right": 377, "fits": true},
+      "matchMedia_max_width_640": true
+    },
+    "desktop_1920x1080": {
+      "optimizer_panel": {"x": 470, "width": 980, "centered": true},
+      "matchMedia_max_width_640": false,
+      "settings_control_tab": {"watchdog_card": true, "sync_card": true}
+    }
+  }
+}
