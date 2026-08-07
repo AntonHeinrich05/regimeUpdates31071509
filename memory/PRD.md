@@ -117,3 +117,53 @@ Gemeldete Bugs (mit Screenshots belegt):
 - P2: KI-Aktion `adjust_sl` zusätzlich mit Max-Distanz-Sanity (z.B. 15% vom Kurs).
 - P2: Cerebras-Modellliste aktualisieren (404 `llama-3.3-70b`, `qwen-3-32b` in
   den Render-Logs) + GitHub-Models-Retirement-Fallback prüfen.
+
+## Umgesetzt (07.06.2026 / Iteration 11 „Endlos-Suche + Indikator-Sync + Worker-Fix")
+1. **Local-Worker-Download permanent gefixt**: Ursache war, dass `local_worker/`
+   (worker.py, requirements.txt, README.md, start_worker.bat/.sh) in KEINEM
+   GitHub-Branch existierte – jeder Fork verlor das Paket. Jetzt: Worker v1.9.0
+   komplett neu im Repo unter `/app/local_worker/`, `.gitignore`-Whitelist
+   (`!local_worker/...`), Boot-Selfcheck in `routers/local_worker.py` (Error-Log
+   wenn Dateien fehlen), Regressionstest `tests/test_worker_package.py`.
+   Worker-E2E verifiziert (Backtest, Regime-Analyse 300d, Cancel <5s,
+   Disconnect/Reconnect). Test-Worker-Installation: `/root/worker_test`.
+2. **Gemeinsamer Indikator-Pool** `frontend/src/lib/indicatorPool.js`:
+   23 Indikatoren (inkl. aller Etappe-5: Markt-Struktur, BOS, Liquidity Grab,
+   Equal Highs/Lows, Support/Widerstand, Trendkanal, Range, EMA 200, FOMC) in
+   6 Zweck-Gruppen (Trend / Momentum / Volatilität-Filter / Mean-Reversion /
+   Liquidität-Smart-Money / Events) mit Hover-Erklärung je Indikator.
+   Genutzt von Optimizer.js UND RegimeOptimizePanel.js (Regime Lab).
+   Gruppen-Toggles + Alle-an/aus; beim Deep-Test/Endlos-Suche dürfen alle
+   Gruppen gleichzeitig aktiv sein. **Heikin-Ashi entfernt** als
+   Discovery-Kandidat (nur geglättete Kerzendarstellung, dupliziert Momentum);
+   bestehende Strategien mit ha_color laufen weiter.
+   Sync-Test Frontend↔Backend: `test_frontend_pool_matches_backend`.
+3. **Endlos-Suche (Optimizer mode="explore")**, `services/deep_explore.py`:
+   Hintergrund-Job, zufällige nie-getestete Kombis (frischer Seed je Lauf →
+   nie zweimal dasselbe Ergebnis), gewichtete Auswahl nach Trefferquote +
+   35% reine Exploration (auch „unbeliebte" Indikatoren kommen dran),
+   positive Kombis → Feintuning (iterations) → Walk-Forward auf Holdout
+   (Pflicht-Split, mode=single). Champion = Training positiv + Test-PnL > 0 +
+   Konsistenz ≥ 40%. Top-5 je Lauf + globale Top-5 über alle Läufe
+   (`GET /api/optimizer/explore/best`, Mongo settings/_id=deep_explore_best).
+   Sanfter Stop: `POST /api/optimizer/explore/stop/{job_id}` (Bestes bleibt);
+   läuft auch über Local Worker (Worker ≥1.9.0, „stop"-Flag in Progress-
+   Antwort; Claim-Gate für alte Worker). Stop-Gründe: target_reached /
+   stopped_by_user / time_limit / space_exhausted. UI: Modus-Karte, Felder
+   Champions-Ziel/Zeitlimit/Training-%, Live-Phase mit Kombis/min, Stop-Button,
+   Auswertungs-Block (Statistik, Trefferquote je Indikator, Near-Misses).
+   Messung: ~8.400 Kombis/min bei 2 Tagen/5m/1 Coin (Cloud-Pod).
+4. **Test-Hygiene**: 5 Testdateien nutzten das hartkodierte Prod-Passwort →
+   lesen jetzt env/`/app/memory/test_credentials.md`; Worker-Versions-Asserts
+   dynamisch statt hartkodiert; `custom_params` akzeptiert Regel-Alias
+   `operator` → `op`.
+- Verifiziert: Testing-Agent iteration_11 (Backend 100%, Frontend 100%,
+  0 Issues) + pytest seriell grün (worker/optimizer/explore-Suiten).
+- Bekannt VOR-bestehend (nicht neu): test_regime_engine synthetische
+  Szenarien rot; test_regime_lab-Tests mit hartkodierten Analyse-IDs
+  (Daten existieren nur in Prod-DB).
+
+## Nächste Aufgaben (aktualisiert)
+- P1: Etappe 6 Paper-Trading (dynamische Regime-Strategie im Paper-Modus).
+- P1: Endlos-Suche: globale Top-5 im UI anzeigen + „Übernehmen"-Button.
+- P2: Matrix-Frühwarnung am Chart; KI-Features (Übergangs-Matrix als Kontext).
